@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="description" content="Caprini Risk Assessment Model (2013) — VTE risk score calculator for clinicians" />
+    <meta name="theme-color" content="#f3f5f8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0b1117" media="(prefers-color-scheme: dark)" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <title>Caprini Score</title>
+    <script>
+      // Apply the saved theme before first paint to avoid a flash.
+      try {
+        const t = localStorage.getItem('caprini.theme');
+        if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+      } catch {}
+    </script>
+  </head>
+  <body data-level="0">
+    <header class="topbar">
+      <div class="brand">
+        <img class="logo" src="./favicon.svg" alt="" width="36" height="36" />
+        <div class="brand-text">
+          <h1 data-i18n="app.title"></h1>
+          <p data-i18n="app.sub"></p>
+        </div>
+      </div>
+      <div class="spacer"></div>
+      <div class="lang-switch" role="group" data-i18n-aria="lang.label">
+        <button type="button" data-lang="en">EN</button>
+        <button type="button" data-lang="ru">RU</button>
+      </div>
+      <button type="button" class="icon-btn" id="theme-btn" data-i18n-aria="theme.toggle" data-i18n-title="theme.toggle"></button>
+      <button type="button" class="icon-btn" id="reset-btn" data-i18n-aria="reset" data-i18n-title="reset">
+        <i data-icon="reset" data-size="19"></i>
+      </button>
+    </header>
+
+    <nav id="sec-nav" class="sec-nav" data-i18n-aria="nav.label"></nav>
+
+    <div class="layout">
+      <main id="form" class="form"></main>
+
+      <aside id="result" class="result" aria-labelledby="result-title">
+        <div class="result-head">
+          <button type="button" class="icon-btn" id="result-back" data-i18n-aria="result.back"><i data-icon="arrowLeft" data-size="20"></i></button>
+          <h2 id="result-title" data-i18n="result.title"></h2>
+        </div>
+
+        <div class="score-card">
+          <span class="score-caption" id="r-caption"></span>
+          <div class="score-main">
+            <div class="score-num" id="r-total" aria-live="polite">0</div>
+            <div class="score-pts" id="r-pts"></div>
+          </div>
+          <span class="group-pill" id="r-group"></span>
+        </div>
+
+        <ul class="warnings" id="r-warnings"></ul>
+
+        <section class="r-block r-conclusion" id="r-conclusion-block">
+          <h3><i data-icon="shield" data-size="17"></i><span data-i18n="result.conclusion"></span></h3>
+          <div class="conclusion" id="r-conclusion"></div>
+        </section>
+
+        <section class="r-block" id="r-notes-block">
+          <h3><i data-icon="info" data-size="17"></i><span data-i18n="result.notes"></span></h3>
+          <div class="conclusion" id="r-notes"></div>
+        </section>
+
+        <section class="r-block">
+          <h3><i data-icon="clipboard" data-size="17"></i><span data-i18n="result.factors"></span></h3>
+          <ul class="factors" id="r-factors"></ul>
+        </section>
+
+        <div class="r-actions">
+          <button type="button" class="btn btn-primary" id="copy-btn"><i data-icon="copy" data-size="18"></i><span data-i18n="result.copy"></span></button>
+          <button type="button" class="btn btn-secondary" id="print-btn"><i data-icon="printer" data-size="18"></i><span data-i18n="result.print"></span></button>
+          <button type="button" class="btn btn-secondary mobile-only" id="edit-btn"><i data-icon="arrowLeft" data-size="18"></i><span data-i18n="result.edit"></span></button>
+        </div>
+      </aside>
+    </div>
+
+    <div class="bottombar" id="bottombar">
+      <div class="bb-score" id="bb-num" aria-live="polite">0</div>
+      <div class="bb-text">
+        <span class="bb-cat" id="bb-cat"></span>
+        <span class="bb-sub" id="bb-sub"></span>
+      </div>
+      <button type="button" class="btn btn-primary" id="bb-open">
+        <span data-i18n="bar.result"></span><i data-icon="arrowRight" data-size="18"></i>
+      </button>
+    </div>
+
+    <dialog id="info-dialog" class="sheet">
+      <div class="sheet-body">
+        <div class="sheet-grip" aria-hidden="true"></div>
+        <div class="sheet-head">
+          <h2 id="info-title"></h2>
+          <button type="button" class="icon-btn" id="info-close" data-i18n-aria="common.close"><i data-icon="close" data-size="20"></i></button>
+        </div>
+        <span class="pts pts-lg" id="info-pts"></span>
+        <div id="info-text" class="info-text"></div>
+      </div>
+    </dialog>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

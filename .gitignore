@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+.env.*
+*.log
+docs/*.jks
+*.keystore
+keystore.properties
+keys/
+release/

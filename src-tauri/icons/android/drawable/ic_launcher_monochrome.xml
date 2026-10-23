@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed icon (Android 13+): drop silhouette -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="1.13"
+        android:scaleY="1.13"
+        android:translateX="17.84"
+        android:translateY="18.4">
+        <path
+            android:fillColor="#FF000000"
+            android:pathData="M32,8.5C32,8.5 16,25.5 16,38.5a16,16 0,0 0,32 0C48,25.5 32,8.5 32,8.5Z" />
+    </group>
+</vector>
