@@ -14,9 +14,10 @@ val tauriProperties = Properties().apply {
     }
 }
 
-// Release signing: keys/keystore.properties in the project root (not in git).
+// Release signing: keys/subconstructor.properties in the project root (not in git).
+// SubConstructor has its own key — never the Caprini one. See README → «Подпись Android».
 val keystoreProperties = Properties().apply {
-    val propFile = rootProject.file("../../../keys/keystore.properties")
+    val propFile = rootProject.file("../../../keys/subconstructor.properties")
     if (propFile.exists()) {
         propFile.inputStream().use { load(it) }
     }
@@ -34,10 +35,10 @@ android {
         }
     }
     compileSdk = 37
-    namespace = "com.caprini.score"
+    namespace = "com.pushtotalk.app"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "com.caprini.score"
+        applicationId = "com.pushtotalk.app"
         minSdk = 24
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()

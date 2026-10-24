@@ -1,8 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "Caprini Score",
+  "productName": "SubConstructor",
   "version": "../package.json",
-  "identifier": "com.caprini.score",
+  "identifier": "com.pushtotalk.app",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",
@@ -12,9 +12,9 @@
   "app": {
     "windows": [
       {
-        "title": "Caprini Score",
-        "width": 1200,
-        "height": 860,
+        "title": "SubConstructor",
+        "width": 1400,
+        "height": 900,
         "minWidth": 360,
         "minHeight": 600,
         "resizable": true
@@ -40,7 +40,8 @@
     "android": {
       "debugApplicationIdSuffix": ".debug"
     },
-    "shortDescription": "Шкала Caprini — оценка риска ВТЭО",
+    "shortDescription": "Сведение, синхронизация и перевод субтитров",
+    "longDescription": "SubConstructor — сведение, синхронизация, правка и перевод субтитров на любых языках, до четырёх дорожек одновременно.",
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper"

@@ -1,6 +1,11 @@
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
+    // Model servers are called from Rust, so browser CORS rules do not apply (src/platform/http.ts).
+    .plugin(tauri_plugin_http::init())
+    // "Save as" / "Choose folder" and writing the chosen files (src/platform/files.ts).
+    .plugin(tauri_plugin_dialog::init())
+    .plugin(tauri_plugin_fs::init())
     .setup(|app| {
       if cfg!(debug_assertions) {
         app.handle().plugin(

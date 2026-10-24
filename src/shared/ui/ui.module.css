@@ -1,0 +1,65 @@
+/* Shared controls. One file keeps the small primitives together; screens have their own CSS modules. */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  height: 32px; padding: 0 12px; border-radius: var(--r-sm);
+  border: 1px solid var(--line); background: var(--surface); color: var(--fg);
+  font-weight: 600; font-size: 13px; white-space: nowrap;
+  transition: background-color .12s, border-color .12s, opacity .12s;
+}
+.btn:hover:not(:disabled) { background: var(--surface-2); }
+.btn:disabled { opacity: .5; cursor: default; }
+.primary { background: var(--accent); border-color: transparent; color: var(--on-accent); }
+.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--fg)); }
+.soft { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.soft:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+.ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--fg); }
+.danger { color: var(--bad); }
+.lg { height: 38px; padding: 0 16px; font-size: 14px; }
+.sm { height: 26px; padding: 0 9px; font-size: 12px; }
+.icon { width: 32px; padding: 0; }
+.icon.sm { width: 26px; }
+
+.chip {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; white-space: nowrap;
+  background: var(--surface-2); color: var(--muted); border: 1px solid var(--line);
+}
+.chip.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+.chip.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.chip.bad { background: var(--bad-soft); color: var(--bad); border-color: transparent; }
+.chip.accent { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+button.chip:hover { filter: brightness(.97); }
+
+.lang {
+  display: inline-grid; place-items: center; min-width: 28px; height: 20px; padding: 0 5px; border-radius: 5px;
+  font-size: 10.5px; font-weight: 800; letter-spacing: .03em; color: #fff; background: var(--c);
+  text-transform: uppercase; flex: none;
+}
+
+.seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--line); }
+.seg button {
+  border: 0; background: transparent; padding: 4px 11px; border-radius: 5px; font-weight: 600; font-size: 12.5px; color: var(--muted);
+  white-space: nowrap;
+}
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--fg); box-shadow: 0 1px 2px rgba(0, 0, 0, .15); }
+
+.toggle {
+  width: 32px; height: 19px; border-radius: 99px; border: 0; padding: 0; background: var(--line); position: relative; flex: none;
+}
+.toggle::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .3); transition: left .15s;
+}
+.toggle[aria-checked="true"] { background: var(--accent); }
+.toggle[aria-checked="true"]::after { left: 15px; }
+
+.select {
+  height: 30px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--surface-2); padding: 0 8px;
+  font-size: 12.5px; max-width: 100%;
+}
+.input {
+  height: 32px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--surface-2); padding: 0 10px; width: 100%;
+}
+.input:focus, .select:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+.label { font-size: 11px; font-weight: 700; color: var(--faint); text-transform: uppercase; letter-spacing: .06em; }

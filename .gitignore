@@ -8,3 +8,6 @@ docs/*.jks
 keystore.properties
 keys/
 release/
+
+# local sample subtitles for development screenshots
+.devsamples/

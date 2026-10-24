@@ -1,0 +1,420 @@
+﻿<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Студия субтитров — дизайн</title>
+  <meta name="description" content="Концепция дизайна приложения для сведения, синхронизации и перевода субтитров: три варианта основного экрана, ключевые экраны и устройство проекта.">
+  <link rel="stylesheet" href="design.css">
+</head>
+<body>
+
+<header class="doc-head">
+  <div class="doc-head-in">
+    <div class="doc-logo"><span class="mark">S</span>SubConstructor</div>
+    <nav class="doc-nav" aria-label="Разделы">
+      <a href="#concept">Выбрано: B + C</a>
+      <a href="#scope">Что делает</a>
+      <a href="#variants">Варианты</a>
+      <a href="#screens">Экраны</a>
+      <a href="#details">Детали</a>
+      <a href="#structure">Устройство проекта</a>
+      <a href="#choice">Ваш выбор</a>
+    </nav>
+    <button type="button" class="icon-btn" id="doc-theme" title="Тема документа" aria-label="Переключить тему документа"><span data-icon="moon"></span></button>
+  </div>
+</header>
+
+<main>
+
+  <!-- ============================== HERO ============================== -->
+  <section class="hero">
+    <div class="eyebrow">Концепция дизайна · черновик 2</div>
+    <h1>Студия субтитров</h1>
+    <p class="lead">Приложение, в котором человек сам сводит, синхронизирует, правит и переводит субтитры на любых языках — с наглядным превью и без обязательной нейросети. Здесь три варианта основного экрана, остальные экраны, детали на выбор и устройство проекта. Выберите, что нравится, — внизу соберётся итог, который можно скопировать мне.</p>
+    <div class="hero-meta">
+      <span class="pill" style="border-color:var(--d-accent);color:var(--d-accent)">Выбрано: B + C, «Свести всё» автоматически</span>
+      <span class="pill">Название: SubConstructor</span>
+      <span class="pill">Web · Windows · Android</span>
+      <span class="pill">TypeScript</span>
+      <span class="pill">Пример — ваш фильм: русский + фарси</span>
+    </div>
+  </section>
+
+  <!-- ============================== CHOSEN CONCEPT ============================== -->
+  <section class="doc" id="concept">
+    <div class="eyebrow">Выбранная концепция · B + C</div>
+    <h2>Автоматика сводит, человек правит текст и решает спорное</h2>
+    <p class="lead">Основной экран — параллельный текст (B): видно и можно точечно поправить любую реплику. Время подстраивается само по ближайшему совпадению. Если всё разъехалось из-за одной причины — например, лишней реплики в начале, — её убирают одним действием, и «Свести всё» пересчитывает фильм заново. Места, где автоматика не уверена, разбираются по одному в режиме C.</p>
+
+    <div class="flow concept-flow">
+      <div class="flow-step"><div class="n">1</div><b>Файлы</b><span>язык и кодировка определяются сами</span></div>
+      <div class="flow-step key"><div class="n">2</div><b>«Свести всё»</b><span>время и пары — по ближайшему совпадению</span></div>
+      <div class="flow-step"><div class="n">3</div><b>Причины расхождения</b><span>если есть: убрать → «Свести всё» снова</span></div>
+      <div class="flow-step"><div class="n">4</div><b>Спорные места</b><span>по одному, режим C</span></div>
+      <div class="flow-step"><div class="n">5</div><b>Точечная правка</b><span>текст и время в таблице B</span></div>
+      <div class="flow-step"><div class="n">6</div><b>Экспорт</b><span>один файл или раздельные</span></div>
+    </div>
+
+    <div class="grid-2" style="margin-top:18px">
+      <div class="card diagram"><h4>До: лишняя реплика в начале</h4><div data-diagram="before"></div><p>Всё, что после неё, съехало на её длительность — связи косые, пары неверные.</p></div>
+      <div class="card diagram"><h4>После: убрали и нажали «Свести всё»</h4><div data-diagram="after"></div><p>Сдвиг пересчитан, каждая реплика встала к ближайшей по времени.</p></div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <h4><span class="ic" data-icon="wand"></span>Как работает «Свести всё» — без нейросети</h4>
+      <ol class="steps">
+        <li><b>Общий сдвиг.</b> Перебираем сдвиги и берём тот, при котором по всему фильму совпадает больше всего начал реплик.</li>
+        <li><b>Подстройка по месту.</b> В каждом месте фильма уточняем сдвиг по соседним репликам (±1 минута) — так ловится плавный уход времени.</li>
+        <li><b>Скачки.</b> Если до паузы и после неё сдвиг разный — это склейка: сдвиг меняется скачком именно там.</li>
+        <li><b>Пары.</b> Каждая реплика встаёт к ближайшей по времени. Подходят две — режем по строкам. Ни одной ближе секунды — «без пары». Соседи «спорят» между собой — место уходит в спорные (режим C).</li>
+      </ol>
+      <p style="margin-top:6px">Пары ищутся по времени и ритму реплик, а не по номерам, поэтому лишняя реплика обычно портит только своё место, а общий сдвиг фильма (другая версия, заставка) находится сам. Убирать причину вручную нужно, когда автоматика ошиблась: одно действие — и всё пересчитывается.</p>
+    </div>
+
+    <h3 style="margin:34px 0 6px">Основной экран: таблица, причины расхождения, «Свести всё»</h3>
+    <p class="muted" style="margin-bottom:14px">Начало вашего фильма: персидская реклама переводчиков стоит поверх русских надписей. Справа — найденные причины расхождения; правый клик по реплике — «Убрать как лишнюю и свести заново».</p>
+    <div class="mock" data-mock="bc-main" style="--mw:1280;--mh:760"></div>
+
+    <h3 style="margin:34px 0 6px">Спорные места — режим C поверх таблицы</h3>
+    <p class="muted" style="margin-bottom:14px">Только то, где ближайшее совпадение неоднозначно. Решение можно сразу применить к похожим местам — ручной работы ещё меньше.</p>
+    <div class="mock" data-mock="bc-dispute" style="--mw:1280;--mh:760"></div>
+  </section>
+
+  <!-- ============================== SCOPE ============================== -->
+  <section class="doc" id="scope">
+    <div class="eyebrow">1 · Что делает приложение</div>
+    <h2>Путь от файлов до готовых субтитров</h2>
+    <p class="lead">Пять шагов — те же, что мы прошли вручную с вашим фильмом. Каждый можно пропустить или вернуться к нему.</p>
+
+    <div class="flow">
+      <div class="flow-step"><div class="n">1</div><b>Файлы</b><span>язык, кодировка, эталон времени</span></div>
+      <div class="flow-step"><div class="n">2</div><b>Синхронизация</b><span>сдвиг, уход, скачки на склейках</span></div>
+      <div class="flow-step"><div class="n">3</div><b>Сведение</b><span>пары реплик между языками</span></div>
+      <div class="flow-step"><div class="n">4</div><b>Проверка</b><span>правила качества, правка</span></div>
+      <div class="flow-step"><div class="n">5</div><b>Экспорт</b><span>один файл или раздельные</span></div>
+      <div class="flow-step side"><div class="n">+</div><b>Перевод</b><span>локальной моделью, если языка нет</span></div>
+    </div>
+
+    <div class="grid-3" style="margin-top:18px">
+      <div class="card"><h4><span class="ic" data-icon="upload"></span>Файлы на любом языке</h4><p>SRT, VTT, ASS/SSA, SUB. Кодировка определяется сама (Windows-1251, 1256, UTF-8 …), язык и направление письма — тоже.</p></div>
+      <div class="card"><h4><span class="ic" data-icon="wave"></span>Синхронизация</h4><p>Автоматически по ритму реплик: общий сдвиг, плавный уход, скачки на склейках. Вручную — сдвиг, растяжение, частота кадров, опорные точки.</p></div>
+      <div class="card"><h4><span class="ic" data-icon="link"></span>Сведение</h4><p>Пары реплик между языками: где совпадают, где реплику надо разрезать, где наложение. Цветом на таймлайне и списком «проблем».</p></div>
+      <div class="card"><h4><span class="ic" data-icon="edit"></span>Точечная правка</h4><p>Текст и время любой реплики, разрезать, склеить, перепривязать. История изменений с отменой.</p></div>
+      <div class="card"><h4><span class="ic" data-icon="film"></span>Превью</h4><p>Как объединённые субтитры лягут на кадр: порядок языков, вид, размер. С видео (MP4/WebM) или на нейтральном фоне.</p></div>
+      <div class="card"><h4><span class="ic" data-icon="download"></span>Экспорт</h4><p>Объединённый SRT, ASS (у каждого языка свой стиль и место), раздельные файлы с общей сеткой времени, WebVTT. Любая кодировка.</p></div>
+      <div class="card"><h4><span class="ic" data-icon="gauge"></span>Оптимизация</h4><p>Длина строк, скорость чтения, длительность, паузы, RTL-пунктуация, реклама переводчиков — с автоисправлением после вашего согласия.</p></div>
+      <div class="card"><h4><span class="ic" data-icon="sparkles"></span>Перевод локальной моделью</h4><p>Когда субтитров на нужном языке нет: Ollama, LM Studio, llama.cpp или любой OpenAI-совместимый сервер. С контекстом и глоссарием имён.</p></div>
+      <div class="card"><h4><span class="ic" data-icon="globe"></span>Все языки мира</h4><p>Unicode, письмо справа налево (фарси, арабский, иврит), CJK. Интерфейс — русский и английский, легко добавить другие.</p></div>
+    </div>
+
+    <div class="principles">
+      <div class="principle"><b>Без нейросети по умолчанию</b><span>Синхронизация и сведение — алгоритмы по времени и ритму реплик, как мы сводили вручную. Модель нужна только для перевода.</span></div>
+      <div class="principle"><b>Всё остаётся на компьютере</b><span>Файлы обрабатываются локально, модель тоже локальная. В веб-версии всё работает прямо в браузере, без сервера.</span></div>
+      <div class="principle"><b>Последнее слово за человеком</b><span>Автоматика предлагает — человек решает. Любое предложение видно заранее, принимается или отменяется.</span></div>
+    </div>
+  </section>
+
+  <!-- ============================== VARIANTS ============================== -->
+  <section class="doc" id="variants">
+    <div class="eyebrow">2 · Исходные варианты — для сравнения</div>
+    <h2>Экран сведения в трёх подходах</h2>
+    <p class="lead">Везде один и тот же реальный фрагмент вашего фильма, 19:31–20:04: русский — эталон времени, фарси — вторая дорожка, английский — черновик перевода локальной моделью. Видны типичные случаи: реплику нужно разрезать, наложение 0,14 с, опечатка в имени («Эдди» вместо «Энди»).</p>
+
+    <!-- A -->
+    <div class="variant" id="variant-a">
+      <div class="variant-head">
+        <h3><span class="tag">A</span>Студия</h3>
+        <p>Как видеоредактор: кадр в центре, дорожки языков на таймлайне снизу, свойства выбранной пары справа. По умолчанию тёмная тема.</p>
+        <div class="variant-tools">
+          <div class="seg-doc" role="group" aria-label="Тема варианта A">
+            <button type="button" data-theme-group="a" data-theme-value="dark">Тёмная</button>
+            <button type="button" data-theme-group="a" data-theme-value="light">Светлая</button>
+          </div>
+          <button type="button" class="btn-doc" data-pick-variant="a"><span data-icon="check"></span>Выбрать A</button>
+        </div>
+      </div>
+      <div class="mock" data-mock="a-main" style="--mw:1280;--mh:760"></div>
+      <div class="variant-foot">
+        <div class="phone-wrap"><div class="mock phone" data-mock="a-phone" style="--mw:390;--mh:800"></div><div class="phone-cap">Android</div></div>
+        <div class="proscons">
+          <div><h5>Сильные стороны</h5><ul><li>Видно всё сразу: кадр, тайминг и текст</li><li>Удобно сводить мышью — тянуть края, резать, связывать</li><li>Привычно тем, кто работал в Premiere, DaVinci, Aegisub</li></ul></div>
+          <div><h5>Слабые стороны</h5><ul><li>Плотный экран, новичку нужно привыкнуть</li><li>Текст на таймлайне мелкий — читать удобнее в панели справа</li><li>На телефоне таймлайн тесный</li></ul></div>
+          <div><h5>Кому подходит</h5><ul><li>Тем, кто много сводит и правит тайминг</li><li>Большие мониторы, работа мышью и клавиатурой</li></ul></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- B -->
+    <div class="variant" id="variant-b">
+      <div class="variant-head">
+        <h3><span class="tag">B</span>Параллельный текст</h3>
+        <p>Как сравнение документов: языки — колонками, каждая строка — одна реплика эталона, между колонками — связь и её статус. Сверху карта всего фильма с проблемными местами.</p>
+        <div class="variant-tools">
+          <div class="seg-doc" role="group" aria-label="Тема варианта B">
+            <button type="button" data-theme-group="b" data-theme-value="light">Светлая</button>
+            <button type="button" data-theme-group="b" data-theme-value="dark">Тёмная</button>
+          </div>
+          <button type="button" class="btn-doc" data-pick-variant="b"><span data-icon="check"></span>Выбрать B</button>
+        </div>
+      </div>
+      <div class="mock" data-mock="b-main" style="--mw:1280;--mh:760"></div>
+      <div class="variant-foot">
+        <div class="phone-wrap"><div class="mock phone" data-mock="b-phone" style="--mw:390;--mh:800"></div><div class="phone-cap">Android</div></div>
+        <div class="proscons">
+          <div><h5>Сильные стороны</h5><ul><li>Лучше всего читать и сравнивать переводы</li><li>Быстрая точечная правка текста прямо в таблице</li><li>Естественно ложится на телефон — карточками</li></ul></div>
+          <div><h5>Слабые стороны</h5><ul><li>Тайминг видно хуже, чем на таймлайне (есть карта и превью)</li><li>Три и больше языков требуют широкий экран</li><li>Перетаскивание времени — в отдельном режиме</li></ul></div>
+          <div><h5>Кому подходит</h5><ul><li>Переводчикам и редакторам</li><li>Когда важнее текст, чем миллисекунды</li></ul></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- C -->
+    <div class="variant" id="variant-c">
+      <div class="variant-head">
+        <h3><span class="tag">C</span>Мастер по шагам</h3>
+        <p>Пошаговый сценарий. Автоматика делает основное, а человеку показываются только спорные места — по одному, с готовым предложением и превью результата.</p>
+        <div class="variant-tools">
+          <div class="seg-doc" role="group" aria-label="Тема варианта C">
+            <button type="button" data-theme-group="c" data-theme-value="light">Светлая</button>
+            <button type="button" data-theme-group="c" data-theme-value="dark">Тёмная</button>
+          </div>
+          <button type="button" class="btn-doc" data-pick-variant="c"><span data-icon="check"></span>Выбрать C</button>
+        </div>
+      </div>
+      <div class="mock" data-mock="c-main" style="--mw:1280;--mh:760"></div>
+      <div class="variant-foot">
+        <div class="phone-wrap"><div class="mock phone" data-mock="c-phone" style="--mw:390;--mh:800"></div><div class="phone-cap">Android</div></div>
+        <div class="proscons">
+          <div><h5>Сильные стороны</h5><ul><li>Самый простой вход — без инструкции</li><li>Внимание только на проблемах, остальное готово</li><li>На телефоне выглядит естественно</li></ul></div>
+          <div><h5>Слабые стороны</h5><ul><li>Меньше свободы внутри шага</li><li>Для сложной ручной работы всё равно нужен редактор (A или B)</li><li>Опытному пользователю шагов может быть многовато</li></ul></div>
+          <div><h5>Кому подходит</h5><ul><li>Тем, кто сводит субтитры время от времени</li><li>Когда нужен результат за несколько минут</li></ul></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:28px"><h4><span class="ic" data-icon="layers"></span>Можно сочетать</h4><p>Например, мастер C как вход для новичка, а внутри шага «Сведение» — полноценный редактор A или B для тех, кто хочет всё сделать руками. Напишите в комментарии внизу, если нужна такая связка.</p></div>
+  </section>
+
+  <!-- ============================== SCREENS ============================== -->
+  <section class="doc" id="screens">
+    <div class="eyebrow">3 · Остальные экраны</div>
+    <h2>Импорт, синхронизация, превью, перевод, проверка</h2>
+    <div class="screen-bar">
+      <p class="lead">Показаны в палитре выбранного варианта. Расположение панелей подстроится под вариант, который вы выберете.</p>
+      <div class="seg-doc" role="group" aria-label="Стиль экранов">
+        <button type="button" data-screens-v="a">Стиль A</button>
+        <button type="button" data-screens-v="b">Стиль B</button>
+        <button type="button" data-screens-v="c">Стиль C</button>
+      </div>
+    </div>
+    <div class="tabs-doc" role="tablist">
+      <button type="button" role="tab" data-tab="scr-import" aria-selected="true">Импорт и кодировки</button>
+      <button type="button" role="tab" data-tab="scr-sync" aria-selected="false">Синхронизация</button>
+      <button type="button" role="tab" data-tab="scr-export" aria-selected="false">Превью и экспорт</button>
+      <button type="button" role="tab" data-tab="scr-translate" aria-selected="false">Перевод локальной моделью</button>
+      <button type="button" role="tab" data-tab="scr-check" aria-selected="false">Проверка качества</button>
+    </div>
+    <div class="screen-panel" id="scr-import">
+      <div class="mock" data-mock="s-import" style="--mw:1280;--mh:760"></div>
+      <p class="mock-cap">Перетащили файлы — язык, кодировка и направление письма определены сами. Здесь же выбирается эталон времени и видны предупреждения: реклама переводчиков, RTL-пунктуация, видео в неподдерживаемом формате.</p>
+    </div>
+    <div class="screen-panel" id="scr-sync" hidden>
+      <div class="mock" data-mock="s-sync" style="--mw:1280;--mh:760"></div>
+      <p class="mock-cap">График сдвига по всему фильму на ваших же субтитрах: три участка с плавным уходом и два скачка (19:29 и 39:26) — ровно то, что мы нашли вручную. Опорные точки можно ставить и убирать мышью.</p>
+    </div>
+    <div class="screen-panel" id="scr-export" hidden>
+      <div class="mock" data-mock="s-export" style="--mw:1280;--mh:760"></div>
+      <p class="mock-cap">Как объединённые субтитры лягут на кадр и в какие файлы сохранить. Вид и порядок языков меняются в разделе «Детали» ниже — превью обновится во всех макетах.</p>
+    </div>
+    <div class="screen-panel" id="scr-translate" hidden>
+      <div class="mock" data-mock="s-translate" style="--mw:1280;--mh:760"></div>
+      <p class="mock-cap">Подключение локальной модели и построчная проверка черновика. Модель видит соседние реплики и глоссарий имён — поэтому «Эдди» в русском становится заметной опечаткой, а не переходит в перевод.</p>
+    </div>
+    <div class="screen-panel" id="scr-check" hidden>
+      <div class="mock" data-mock="s-check" style="--mw:1280;--mh:760"></div>
+      <p class="mock-cap">Правила качества и автоисправления: длина строк, скорость чтения, длительность, RTL-пунктуация. Каждое исправление видно заранее.</p>
+    </div>
+  </section>
+
+  <!-- ============================== DETAILS ============================== -->
+  <section class="doc" id="details">
+    <div class="eyebrow">4 · Детали на выбор</div>
+    <h2>Цвет, тема, плотность и вид субтитров</h2>
+    <p class="lead">Всё, что выберете здесь, сразу применяется ко всем макетам выше.</p>
+
+    <div class="card" style="margin-top:18px;padding:4px 22px">
+      <div class="choice-row">
+        <div><h4>Акцентный цвет</h4><p class="muted">Кнопки, выделение, курсор времени.</p></div>
+        <div class="swatches" id="accent-swatches"></div>
+      </div>
+      <div class="choice-row">
+        <div><h4>Тема по умолчанию</h4><p class="muted">Переключатель темы будет в приложении в любом случае.</p></div>
+        <div class="opt-group">
+          <button type="button" class="btn-doc" data-theme-choice="auto"><span data-icon="monitor"></span>Как в системе</button>
+          <button type="button" class="btn-doc" data-theme-choice="dark"><span data-icon="moon"></span>Тёмная</button>
+          <button type="button" class="btn-doc" data-theme-choice="light"><span data-icon="sun"></span>Светлая</button>
+        </div>
+      </div>
+      <div class="choice-row">
+        <div><h4>Плотность</h4><p class="muted">Компактная вмещает больше реплик на экран.</p></div>
+        <div class="opt-group">
+          <button type="button" class="btn-doc" data-density="normal">Обычная</button>
+          <button type="button" class="btn-doc" data-density="compact">Компактная</button>
+        </div>
+      </div>
+      <div class="choice-row">
+        <div><h4>Вид объединённых субтитров</h4><p class="muted">Как два языка показываются вместе — в превью и в экспорте по умолчанию.</p></div>
+        <div>
+          <div class="look-cards">
+            <button type="button" class="look" data-look="stack"><div data-look-preview="stack"></div><b>Стопкой внизу</b><span>Оба языка внизу кадра, одинаковым шрифтом</span></button>
+            <button type="button" class="look" data-look="split"><div data-look-preview="split"></div><b>Разнесены</b><span>Первый язык вверху кадра, второй — внизу</span></button>
+            <button type="button" class="look" data-look="accent"><div data-look-preview="accent"></div><b>Акцент на первом</b><span>Второй язык ниже, жёлтым и чуть мельче</span></button>
+          </div>
+          <div class="opt-group" style="margin-top:12px">
+            <button type="button" class="btn-doc" data-order="fa">Фарси сверху</button>
+            <button type="button" class="btn-doc" data-order="ru">Русский сверху</button>
+          </div>
+        </div>
+      </div>
+      <div class="choice-row">
+        <div><h4>Шрифты</h4><p class="muted">Влияет на размер приложения и одинаковость вида на разных устройствах.</p></div>
+        <div class="opt-group" style="flex-direction:column;align-items:flex-start">
+          <button type="button" class="btn-doc" data-font="system">Системные — Segoe UI / Roboto / SF: легче, выглядят «родными»</button>
+          <button type="button" class="btn-doc" data-font="bundled">Встроенные — Inter + Vazirmatn (фарси, арабский) + Noto: одинаково везде, +2–4 МБ (CJK — по запросу)</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== STRUCTURE ============================== -->
+  <section class="doc" id="structure">
+    <div class="eyebrow">5 · Устройство проекта</div>
+    <h2>Чтобы разработчик сразу находил нужное</h2>
+    <p class="lead">Основа — sbt_constructor: Vite + Tauri 2, сборка релизов под Web, Windows и Android сохраняется. Вместо одного большого <code>main.js</code> — TypeScript и папки по смыслу: логика отдельно от интерфейса, каждый экран в своей папке.</p>
+
+    <div class="grid-2" style="margin-top:18px;align-items:start">
+      <div class="tree"><span class="d">sbt_constructor/</span>
+├─ <span class="d">src/</span>
+│  ├─ <span class="d">app/</span>              <span class="c"># вход: main.tsx, App.tsx, маршруты экранов</span>
+│  ├─ <span class="d">core/</span>             <span class="c"># логика без интерфейса, покрыта тестами</span>
+│  │  ├─ <span class="d">model/</span>         <span class="c"># типы: Cue, Track, Pair, Project</span>
+│  │  ├─ <span class="d">formats/</span>       <span class="c"># srt.ts, vtt.ts, ass.ts — чтение и запись</span>
+│  │  ├─ <span class="d">encoding/</span>      <span class="c"># определение кодировки и языка</span>
+│  │  ├─ <span class="d">sync/</span>          <span class="c"># сдвиг, уход, скачки, опорные точки, fps</span>
+│  │  ├─ <span class="d">align/</span>         <span class="c"># сведение пар и их статусы</span>
+│  │  ├─ <span class="d">check/</span>         <span class="c"># правила качества, RTL, автоисправления</span>
+│  │  └─ <span class="d">merge/</span>         <span class="c"># объединённый SRT, ASS со стилями</span>
+│  ├─ <span class="d">features/</span>         <span class="c"># экраны: у каждого свои компоненты и состояние</span>
+│  │  ├─ import/  sync/  align/  editor/
+│  │  ├─ timeline/  preview/  export/  check/
+│  │  └─ <span class="d">translate/</span>     <span class="c"># providers/: ollama.ts, openai-compatible.ts</span>
+│  ├─ <span class="d">shared/</span>
+│  │  ├─ <span class="d">ui/</span>            <span class="c"># кнопки, панели, списки — дизайн-система</span>
+│  │  ├─ <span class="d">theme/</span>         <span class="c"># tokens.css: цвета, отступы, тёмная/светлая</span>
+│  │  └─ <span class="d">i18n/</span>          <span class="c"># ru.ts, en.ts — тексты интерфейса</span>
+│  ├─ <span class="d">platform/</span>         <span class="c"># web / desktop / android: файлы, диалоги, HTTP</span>
+│  └─ <span class="d">workers/</span>          <span class="c"># тяжёлые расчёты в фоне, интерфейс не тормозит</span>
+├─ <span class="d">src-tauri/</span>          <span class="c"># оболочка Windows и Android (как сейчас)</span>
+├─ <span class="d">scripts/</span>release.mjs  <span class="c"># web + windows + android одной командой</span>
+├─ <span class="d">tests/</span>              <span class="c"># примеры субтитров для тестов ядра</span>
+└─ <span class="d">docs/</span>               <span class="c"># этот документ и описание архитектуры</span></div>
+
+      <div style="display:grid;gap:14px">
+        <div class="table-wrap"><table class="doc-t">
+          <tr><th>Нужно поправить…</th><th>Где искать</th></tr>
+          <tr><td>Чтение нового формата</td><td><code>src/core/formats/</code></td></tr>
+          <tr><td>Определение кодировки</td><td><code>src/core/encoding/</code></td></tr>
+          <tr><td>Алгоритм синхронизации</td><td><code>src/core/sync/</code></td></tr>
+          <tr><td>Правило «зелёная / жёлтая / красная» пара</td><td><code>src/core/align/</code></td></tr>
+          <tr><td>Лимиты длины строки и скорости чтения</td><td><code>src/core/check/rules.ts</code></td></tr>
+          <tr><td>Экран сведения</td><td><code>src/features/align/</code></td></tr>
+          <tr><td>Цвета и темы</td><td><code>src/shared/theme/tokens.css</code></td></tr>
+          <tr><td>Подключение локальной модели</td><td><code>src/features/translate/providers/</code></td></tr>
+          <tr><td>Тексты интерфейса</td><td><code>src/shared/i18n/</code></td></tr>
+          <tr><td>Сборка релизов</td><td><code>scripts/release.mjs</code></td></tr>
+        </table></div>
+        <div class="card">
+          <h4><span class="ic" data-icon="cpu"></span>Стек (предложение)</h4>
+          <ul>
+            <li><b>TypeScript</b> в строгом режиме, <b>Vite</b>, <b>Tauri 2</b> — как сейчас, только TS вместо JS.</li>
+            <li><b>React</b> для интерфейса — самый распространённый, любой разработчик сразу разберётся. Альтернатива — Svelte (меньше кода, но реже встречается).</li>
+            <li>Таймлайн рисуется на canvas — плавно даже на 2 000+ репликах; длинные списки — с виртуализацией.</li>
+            <li><b>Vitest</b> — тесты ядра на ваших же файлах (синхронизация, сведение, кодировки).</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <h3 style="margin:34px 0 12px">Платформы и релизы</h3>
+    <div class="table-wrap"><table class="doc-t">
+      <tr><th>Платформа</th><th>Что получится</th><th>Где собирать</th></tr>
+      <tr><td><b>Web</b></td><td>Статика для nginx; работает офлайн после первой загрузки. Локальная модель подключается, если на её сервере разрешён доступ из браузера (CORS).</td><td>Любая ОС</td></tr>
+      <tr><td><b>Windows</b></td><td>Установщик <code>.exe</code> без прав администратора и <code>.msi</code>. Запросы к локальной модели идут через оболочку — CORS не нужен.</td><td>Windows</td></tr>
+      <tr><td><b>Android</b></td><td><code>APK</code> и <code>AAB</code> для Google Play. Модель — на компьютере в той же сети (по IP).</td><td>Windows / macOS / Linux + Android SDK</td></tr>
+      <tr><td><b>macOS, Linux</b></td><td>По желанию позже: <code>.dmg</code>, <code>.AppImage</code>, <code>.deb</code> — Tauri это умеет.</td><td>macOS / Linux</td></tr>
+    </table></div>
+
+    <div class="grid-2" style="margin-top:14px">
+      <div class="card"><h4><span class="ic" data-icon="check"></span>Берём из sbt_constructor</h4><ul>
+        <li><code>scripts/release.mjs</code> — одна команда собирает все платформы и кладёт файлы с версией в <code>release/</code></li>
+        <li>Настройки Tauri 2, Android-проект, установщики NSIS и MSI</li>
+        <li>Иконки (новые нарисуем), манифест PWA, заметки по деплою в nginx</li>
+      </ul></div>
+      <div class="card"><h4><span class="ic" data-icon="refresh"></span>Меняем</h4><ul>
+        <li>JS → TypeScript, монолит <code>main.js</code> → папки по смыслу</li>
+        <li>Новые название и идентификатор приложения (сейчас <code>com.caprini.score</code>)</li>
+        <li>Новый ключ подписи Android — ключ Caprini остаётся только для Caprini</li>
+        <li>В оболочку добавятся диалоги открытия/сохранения файлов и HTTP к локальной модели</li>
+      </ul></div>
+    </div>
+  </section>
+
+  <!-- ============================== CHOICE ============================== -->
+  <section class="doc" id="choice">
+    <div class="eyebrow">6 · Ваш выбор</div>
+    <h2>Итог — скопируйте и пришлите мне</h2>
+    <div class="summary" style="margin-top:18px">
+      <div class="card">
+        <dl>
+          <dt>Концепция</dt><dd>B + C, «Свести всё» автоматически</dd>
+          <dt>Палитра и раскладка</dt><dd id="sum-variant"></dd>
+          <dt>Тема по умолчанию</dt><dd id="sum-theme"></dd>
+          <dt>Акцентный цвет</dt><dd id="sum-accent"></dd>
+          <dt>Плотность</dt><dd id="sum-density"></dd>
+          <dt>Субтитры вместе</dt><dd id="sum-look"></dd>
+          <dt>Шрифты</dt><dd id="sum-font"></dd>
+        </dl>
+        <label for="note" class="muted" style="display:block;margin:18px 0 6px;font-size:14px">Комментарий: что изменить, что взять из других вариантов</label>
+        <textarea id="note" class="note" placeholder="Например: вариант B, но превью крупнее; мастер C для первого запуска…"></textarea>
+        <div style="margin-top:12px;display:flex;align-items:center">
+          <button type="button" class="btn-doc primary" id="copy"><span data-icon="file"></span>Скопировать выбор</button>
+          <span class="copied" id="copied">Скопировано</span>
+        </div>
+      </div>
+      <div class="card">
+        <h4>Открытые вопросы</h4>
+        <p class="muted" style="font-size:14px;margin-top:4px">Если не ответите — возьму: SubStudio, <code>com.substudio.app</code>, React, Web + Windows + Android, интерфейс на русском и английском.</p>
+        <ol class="questions">
+          <li>Название приложения. <span>Варианты: SubStudio, «Сводка», Dual Subs, Subtitle Constructor — или ваше.</span></li>
+          <li>Идентификатор (для Android и установщиков). <span>Например, <code>com.&lt;ваша-компания&gt;.substudio</code>.</span></li>
+          <li>Стек интерфейса. <span>Рекомендую React; если ближе Svelte — скажите.</span></li>
+          <li>Платформы на старте. <span>Web + Windows + Android, как сейчас, или сразу добавить macOS/Linux.</span></li>
+          <li>Языки интерфейса. <span>Русский и английский на старте?</span></li>
+        </ol>
+        <h4 style="margin-top:20px">Что дальше</h4>
+        <ol class="questions">
+          <li>Вы выбираете вариант и детали.</li>
+          <li>Я делаю каркас проекта на TypeScript с выбранным дизайном и ядро: форматы, кодировки, синхронизация, сведение — с тестами на ваших файлах.</li>
+          <li>Экраны по очереди, затем перевод через локальную модель и релизы.</li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <p class="doc-foot">Документ лежит в проекте: <code>docs/design/index.html</code>. Открывается без интернета; выбор запоминается в этом браузере.</p>
+</main>
+
+<script src="design.js"></script>
+</body>
+</html>

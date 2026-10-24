@@ -3,11 +3,11 @@
 //   npm run release                    — web + android + windows
 //   npm run release -- android windows — only the listed platforms
 // Output (version from package.json):
-//   release/caprini-score-<v>-web/             static site for nginx (contents of dist/)
-//   release/caprini-score-<v>-android.apk      signed APK (arm64 + armv7)
-//   release/caprini-score-<v>-android.aab      signed bundle for Google Play
-//   release/caprini-score-<v>-windows-setup.exe NSIS installer (per-user, no admin rights)
-//   release/caprini-score-<v>-windows.msi      MSI installer
+//   release/subconstructor-<v>-web/              static site for nginx (contents of dist/)
+//   release/subconstructor-<v>-android.apk       signed APK (arm64 + armv7)
+//   release/subconstructor-<v>-android.aab       signed bundle for Google Play
+//   release/subconstructor-<v>-windows-setup.exe NSIS installer (per-user, no admin rights)
+//   release/subconstructor-<v>-windows.msi       MSI installer
 //   release/SHA256SUMS.txt
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RELEASE = path.join(ROOT, 'release');
 const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-const NAME = `caprini-score-${version}`;
+const NAME = `subconstructor-${version}`;
 
 const ALL = ['web', 'android', 'windows'];
 const requested = process.argv.slice(2);
@@ -55,13 +55,13 @@ function findOne(dir, re) {
 // Preconditions, checked before anything is built.
 if (platforms.includes('android')) {
   if (!process.env.ANDROID_HOME || !process.env.NDK_HOME) fail('android: ANDROID_HOME and NDK_HOME must be set');
-  if (!fs.existsSync(path.join(ROOT, 'keys/keystore.properties'))) fail('android: keys/keystore.properties not found — release signing key is required');
+  if (!fs.existsSync(path.join(ROOT, 'keys/subconstructor.properties'))) fail('android: keys/subconstructor.properties not found — create the release signing key first (README → «Подпись Android»)');
 }
 if (platforms.includes('windows') && process.platform !== 'win32') fail('windows: installers can only be built on Windows');
 
 fs.rmSync(RELEASE, { recursive: true, force: true });
 fs.mkdirSync(RELEASE);
-console.log(`Caprini Score ${version}: ${platforms.join(', ')}`);
+console.log(`SubConstructor ${version}: ${platforms.join(', ')}`);
 
 if (platforms.includes('web')) {
   run('build');

@@ -1,13 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#0e7490"/>
-      <stop offset="1" stop-color="#1d4ed8"/>
+      <stop offset="0" stop-color="#14b8a6"/>
+      <stop offset="1" stop-color="#2563eb"/>
     </linearGradient>
   </defs>
-  <rect width="64" height="64" rx="15" fill="url(#bg)"/>
-  <!-- Blood drop -->
-  <path d="M32 8.5C32 8.5 16 25.5 16 38.5a16 16 0 0 0 32 0C48 25.5 32 8.5 32 8.5Z" fill="#fff"/>
-  <!-- Pulse line -->
-  <path d="M19.5 39h6l3-7 4.5 13 3.5-9 2 3h6" fill="none" stroke="#0e6f8f" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect width="1024" height="1024" rx="232" fill="url(#bg)"/>
+  <rect x="196" y="250" width="632" height="524" rx="86" fill="none" stroke="#ffffff" stroke-width="58"/>
+  <rect x="300" y="512" width="292" height="60" rx="30" fill="#ffffff"/>
+  <rect x="628" y="512" width="96" height="60" rx="30" fill="#fde68a"/>
+  <rect x="300" y="614" width="168" height="60" rx="30" fill="#fde68a"/>
+  <rect x="504" y="614" width="220" height="60" rx="30" fill="#ffffff"/>
 </svg>

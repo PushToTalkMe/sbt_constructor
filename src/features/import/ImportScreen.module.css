@@ -1,0 +1,38 @@
+.screen { flex: 1; min-height: 0; display: grid; grid-template-columns: 320px 1fr; gap: 18px; padding: 18px; overflow: auto; }
+.left { display: flex; flex-direction: column; gap: 14px; }
+.right { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.drop {
+  min-height: 260px; border: 2px dashed color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: var(--r);
+  background: var(--accent-soft); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  padding: 20px; text-align: center; color: var(--fg);
+}
+.drop[data-over] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.drop:disabled { opacity: .55; cursor: default; }
+.drop b { font-size: 15px; }
+.dropIcon { width: 54px; height: 54px; border-radius: 16px; display: grid; place-items: center; background: var(--surface); color: var(--accent); box-shadow: var(--shadow); }
+.formats { margin-top: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.card p { font-size: 12.5px; }
+.cardHead { display: flex; align-items: center; gap: 8px; color: var(--accent); }
+.cardHead b { color: var(--fg); }
+.privacy { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.h { font-size: 19px; font-weight: 700; margin-bottom: 2px; }
+.empty { padding: 28px; border: 1px dashed var(--line); border-radius: var(--r); color: var(--muted); text-align: center; }
+.tableWrap { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.table th {
+  text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); font-weight: 700;
+  padding: 9px 12px; background: var(--surface-2); border-bottom: 1px solid var(--line); white-space: nowrap;
+}
+.table td { padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.table tr:last-child td { border-bottom: 0; }
+.file { display: flex; align-items: center; gap: 8px; max-width: 240px; color: var(--muted); }
+.file span { color: var(--fg); }
+.inline { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.inline select { max-width: 170px; }
+.actions { display: flex; align-items: center; justify-content: flex-end; gap: 14px; }
+
+@media (max-width: 860px) {
+  .screen { grid-template-columns: 1fr; }
+  .drop { min-height: 160px; }
+}

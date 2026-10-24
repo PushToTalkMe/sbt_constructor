@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14b8a6"/>
+      <stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+  </defs>
+  <!-- Full-bleed version for Android adaptive / maskable icons: content inside the central safe zone -->
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <rect x="262" y="306" width="500" height="414" rx="68" fill="none" stroke="#ffffff" stroke-width="46"/>
+  <rect x="344" y="508" width="230" height="48" rx="24" fill="#ffffff"/>
+  <rect x="602" y="508" width="76" height="48" rx="24" fill="#fde68a"/>
+  <rect x="344" y="588" width="132" height="48" rx="24" fill="#fde68a"/>
+  <rect x="504" y="588" width="174" height="48" rx="24" fill="#ffffff"/>
+</svg>
