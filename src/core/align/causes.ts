@@ -4,7 +4,7 @@
  * about what synchronisation already corrected.
  */
 import type { Cue } from '../model/types';
-import { isCredit, isNonDialogue } from '../sync/dialogue';
+import { isNonDialogue, isRemovableCredit } from '../sync/dialogue';
 import type { SyncResult } from '../sync/sync';
 
 export type Cause =
@@ -23,7 +23,9 @@ export const isRemovableCause = (c: Cause): c is Extract<Cause, { cueIds: number
  */
 export function findCauses(reference: readonly Cue[], target: readonly Cue[], synced: readonly Cue[], sync: SyncResult): Cause[] {
   const causes: Cause[] = [];
-  const credits = target.filter((c) => isCredit(c.text));
+  const first = target[0]?.start ?? 0;
+  const span = Math.max(1, (target[target.length - 1]?.end ?? 0) - first);
+  const credits = target.filter((c) => isRemovableCredit(c.text, (c.start - first) / span));
   if (credits.length) {
     causes.push({
       kind: 'credits',

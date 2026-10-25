@@ -4,6 +4,7 @@
  * The stores are exposed as `window.__sc` for scripted checks. Does nothing in production builds.
  */
 import { useProject, type Tab } from '@features/project/store';
+import { useJob } from '@features/translate/jobs';
 import { useLlm } from '@features/translate/providers';
 import { useI18n } from '@shared/i18n';
 
@@ -12,7 +13,7 @@ let started = false;
 
 export async function loadDevFiles(): Promise<void> {
   if (!import.meta.env.DEV || started) return;
-  (window as unknown as { __sc: unknown }).__sc = { useProject, useLlm, useI18n };
+  (window as unknown as { __sc: unknown }).__sc = { useProject, useLlm, useI18n, useJob };
   const params = new URLSearchParams(location.search);
   const param = params.get('load');
   if (!param) return;
@@ -25,7 +26,7 @@ export async function loadDevFiles(): Promise<void> {
   }
   const st = useProject.getState();
   st.tracks.forEach((tr) => st.removeTrack(tr.id));
-  useProject.setState({ edits: {}, machine: {}, timing: {}, glossary: [] });
+  useProject.setState({ edits: {}, machine: {}, notes: {}, timing: {}, glossary: [] });
   await useProject.getState().addFiles(files);
   if (useProject.getState().tracks.length >= 2) await useProject.getState().alignAll();
   useProject.setState({ past: [], future: [] });

@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
 import { formatShortTime } from '@core/formats';
+import { stripTags } from '@core/formats/tags';
 import type { GridRow } from '@core/merge/grid';
-import { checkQuality, fixAll, ISSUE_KINDS, SEVERITY, type Issue, type IssueKind, type QaInput } from '@core/quality/check';
+import { checkQuality, fixAll, ISSUE_KINDS, issueFixSet, SEVERITY, type Issue, type IssueKind, type QaInput } from '@core/quality/check';
+import { useFixAll } from '@features/fixAll/FixAllDialog';
 import { Stage } from '@features/preview/Stage';
 import { colorIndex, useRows, useTextOf } from '@features/project/selectors';
 import { useProject } from '@features/project/store';
@@ -48,15 +50,13 @@ export function QualityScreen() {
   const count = (sev: 'error' | 'warn' | 'info') => issues.filter((i) => SEVERITY[i.kind] === sev).length;
   const applyIssue = (i: Issue) => {
     if (!i.fix) return;
-    st.applyFixes(i.fix.kind === 'text'
-      ? { texts: [{ trackId: i.trackId!, rowKey: i.rowKey, text: i.fix.text }], timing: [] }
-      : { texts: [], timing: [{ rowKey: i.rowKey, start: i.fix.start, end: i.fix.end }] });
+    st.applyFixes(issueFixSet(i));
     setSelected(null);
   };
   const applyKinds = (ks: IssueKind[]) => {
     const fixes = fixAll(input, new Set(ks), trackFilterSet);
     st.applyFixes(fixes);
-    st.showToast(t('quality.applied', { n: fixes.texts.length + fixes.timing.length }));
+    st.showToast(t('quality.applied', { n: fixes.texts.length + fixes.timing.length + fixes.splits.length }));
     setSelected(null);
   };
   const show = (rowKey: string) => { st.select(rowKey); st.setTab('align'); };
@@ -88,7 +88,7 @@ export function QualityScreen() {
           <label><span className={uiClass.label}>{t('quality.settings.min')}</span>
             <input className={uiClass.input} type="number" min={0.3} max={3} step={0.1} value={qa.minDuration} onChange={(e) => st.setQa({ minDuration: Math.max(0.3, Number(e.target.value) || 0.8) })} /></label>
         </div>
-        <Button variant="primary" icon="wand" disabled={!fixable} onClick={() => applyKinds([...ISSUE_KINDS])}>{t('quality.fixAll', { n: fixable })}</Button>
+        <Button variant="primary" icon="wand" onClick={() => useFixAll.getState().setOpen(true)} title={t('quality.fixAll', { n: fixable })}>{t('fixAll.button')}</Button>
       </header>
 
       <div className={s.filter}>
@@ -132,6 +132,8 @@ export function QualityScreen() {
             if (!row) return null;
             const track = i.trackId ? byId.get(i.trackId) : undefined;
             const text = track ? textOf(row, track.id) : '';
+            // Tags are shown only where they are the problem.
+            const shown = (line: string) => (i.kind === 'tags' ? line : stripTags(line));
             const active = preview === i;
             return (
               <article key={`${i.kind}|${i.rowKey}|${i.trackId ?? ''}`} className={s.item} aria-selected={active} onClick={() => setSelected(i)}>
@@ -143,11 +145,21 @@ export function QualityScreen() {
                 </div>
                 {track && text && (
                   <div className={s.texts} dir={track.dir}>
-                    <span className={s.before} data-tr-lang={track.lang} data-tr-text={text}>{text.split('\n').map((l, n) => <span key={n}>{l}</span>)}</span>
+                    <span className={s.before} data-tr-lang={track.lang} data-tr-text={text}>{text.split('\n').map((l, n) => <span key={n}>{shown(l)}</span>)}</span>
                     {i.fix?.kind === 'text' && (
                       <>
                         <Icon name={track.dir === 'rtl' ? 'arrowLeft' : 'arrowRight'} size={14} />
-                        <span className={s.after}>{i.fix.text ? i.fix.text.split('\n').map((l, n) => <span key={n}>{l}</span>) : <i>{t('quality.removed')}</i>}</span>
+                        <span className={s.after}>{i.fix.text ? i.fix.text.split('\n').map((l, n) => <span key={n}>{shown(l)}</span>) : <i>{t('quality.removed')}</i>}</span>
+                      </>
+                    )}
+                    {i.fix?.kind === 'split' && (
+                      <>
+                        <Icon name={track.dir === 'rtl' ? 'arrowLeft' : 'arrowRight'} size={14} />
+                        <span className={s.after}>
+                          {(i.fix.parts[track.id]?.[0] ?? '').split('\n').filter(Boolean).map((l, n) => <span key={`a${n}`}>{shown(l)}</span>)}
+                          <small className={s.cut} dir="ltr"><Icon name="scissors" size={12} />{t('quality.cutAt', { time: formatShortTime(i.fix.at) })}</small>
+                          {(i.fix.parts[track.id]?.[1] ?? '').split('\n').filter(Boolean).map((l, n) => <span key={`b${n}`}>{shown(l)}</span>)}
+                        </span>
                       </>
                     )}
                   </div>
@@ -178,6 +190,15 @@ export function QualityScreen() {
                   <Stage parts={partsOf(previewRow, { trackId: preview.trackId, text: preview.fix.text })} look={look} time={previewRow.start} />
                 </>
               )}
+              {preview?.fix?.kind === 'split' && ([0, 1] as const).map((n) => {
+                const split = preview.fix as Extract<Issue['fix'], { kind: 'split' }>;
+                return (
+                  <div key={n}>
+                    <h3 className={s.sideH}>{t(n === 0 ? 'quality.firstHalf' : 'quality.secondHalf')}</h3>
+                    <Stage parts={ordered.map((id) => ({ text: split.parts[id]?.[n] ?? '', dir: byId.get(id)!.dir, lang: byId.get(id)!.lang }))} look={look} time={n === 0 ? previewRow.start : split.at} />
+                  </div>
+                );
+              })}
             </>
           )}
         </aside>

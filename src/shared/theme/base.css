@@ -23,6 +23,7 @@ h1, h2, h3, h4, p { margin: 0; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* Something is being worked on: a spinning icon. */
 .spin { display: inline-flex; animation: spin 1s linear infinite; }
+.spin-icon svg { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
 

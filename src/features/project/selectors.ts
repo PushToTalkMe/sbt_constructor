@@ -1,7 +1,6 @@
 /** Read helpers shared by the screens. */
 import { useMemo } from 'react';
-import { unitsText } from '@core/merge/export';
-import { withTiming, type GridRow } from '@core/merge/grid';
+import { baseText, withTiming, type GridRow } from '@core/merge/grid';
 import type { Track } from '@core/model/types';
 import { isNonDialogue } from '@core/sync/dialogue';
 import { useProject } from './store';
@@ -45,10 +44,5 @@ export function defaultPreviewRow(rows: readonly GridRow[], trackIds: readonly s
 
 /** Text of a track in a grid row, with the user's edits applied. */
 export function makeTextOf(referenceId: string | null, edits: Record<string, string>) {
-  return (row: GridRow, trackId: string): string => {
-    const edited = edits[editKey(trackId, row.key)];
-    if (edited !== undefined) return edited;
-    if (trackId === referenceId) return row.ref?.text ?? '';
-    return unitsText(row.cells[trackId] ?? []);
-  };
+  return (row: GridRow, trackId: string): string => edits[editKey(trackId, row.key)] ?? baseText(row, trackId, referenceId);
 }

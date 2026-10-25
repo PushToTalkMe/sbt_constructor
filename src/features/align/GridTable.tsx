@@ -3,12 +3,14 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import type { Unit } from '@core/align/pair';
 import { formatEditTime, formatShortTime, parseEditTime } from '@core/formats';
 import { stripTags } from '@core/formats/tags';
-import type { GridRow } from '@core/merge/grid';
+import { splitParent, splitRoot, type GridRow } from '@core/merge/grid';
 import type { Track } from '@core/model/types';
 import { useT } from '@shared/i18n';
 import { Icon, LangBadge } from '@shared/ui';
+import { SEVERITY, type Issue } from '@core/quality/check';
 import s from './AlignScreen.module.css';
 import type { RowCauses } from './causeText';
+import { describeIssues, type RowQa } from './qaMarks';
 
 export interface CellTarget {
   row: GridRow;
@@ -30,6 +32,10 @@ interface TableProps {
   timedKeys: Set<string>;
   /** Causes of mismatch per row key — marked red. */
   causes: Map<string, RowCauses>;
+  /** Quality errors and warnings per row key — a small mark in the cell. */
+  qa: Map<string, RowQa>;
+  /** Edit key → why a model changed the line. */
+  notes: Record<string, string>;
   selectedKey: string | null;
   onSelect: (key: string) => void;
   onMenu: (target: CellTarget, x: number, y: number) => void;
@@ -96,10 +102,13 @@ function TimeEditor({ start, end, onDone }: { start: number; end: number; onDone
   );
 }
 
-interface RowProps extends Omit<TableProps, 'rows' | 'selectedKey' | 'editing' | 'editedKeys' | 'machineKeys' | 'timedKeys' | 'editingTime' | 'causes'> {
+interface RowProps extends Omit<TableProps, 'rows' | 'selectedKey' | 'editing' | 'editedKeys' | 'machineKeys' | 'timedKeys' | 'editingTime' | 'causes' | 'qa' | 'notes'> {
   row: GridRow;
   /** Same object between renders unless the alignment changed (memo compares it by identity). */
   causes?: RowCauses;
+  qa?: RowQa;
+  /** Track id → why a model changed this row's line. */
+  machineNotes: Record<string, string>;
   selected: boolean;
   editingTrack: string | null;
   editingTime: boolean;
@@ -115,9 +124,13 @@ interface RowProps extends Omit<TableProps, 'rows' | 'selectedKey' | 'editing' |
 }
 
 const Row = memo(function Row(props: RowProps) {
-  const { row, reference, targets, colors, disputed, textOf, selected, onSelect, onMenu, onEdit, onTime, editingTrack, setEditingTime, setEditing, editingTime, timeEdited, edited, machine, causes, index, top, measure } = props;
+  const { row, reference, targets, colors, disputed, textOf, selected, onSelect, onMenu, onEdit, onTime, editingTrack, setEditingTime, setEditing, editingTime, timeEdited, edited, machine, causes, qa, machineNotes, index, top, measure } = props;
   const causeCells = causes ? Object.values(causes.cells) : [];
   const t = useT();
+  /** Small mark of quality errors/warnings in a cell (or the time cell); the list is in its tooltip. */
+  const qaMark = (issues: readonly Issue[] | undefined) => issues?.length
+    ? <span className={issues.some((i) => SEVERITY[i.kind] === 'error') ? `${s.qaMark} ${s.qaError}` : s.qaMark} title={describeIssues(issues, t)}><Icon name="alert" size={12} /></span>
+    : null;
   /** Our menu instead of the browser's; the innermost element handles it (a cue inside a cell, the cell, then the row). */
   const menu = (e: MouseEvent, trackId: string, cueId?: number) => {
     e.preventDefault();
@@ -127,7 +140,7 @@ const Row = memo(function Row(props: RowProps) {
   };
   const startEdit = (trackId: string) => setEditing({ rowKey: row.key, trackId });
   const mark = (trackId: string) => machine.has(trackId)
-    ? <span className={s.machineMark} title={t('translate.machine')}><Icon name="sparkles" size={12} /></span>
+    ? <span className={s.machineMark} title={machineNotes[trackId] ? `${t('translate.machine')}\n${t('review.why')}: ${machineNotes[trackId]}` : t('translate.machine')}><Icon name="sparkles" size={12} /></span>
     : <span className={s.editedMark} title={t('align.textEdited')}><Icon name="edit" size={11} /></span>;
   const refText = textOf(row, reference.id);
   const ownTrack = row.ref ? undefined : targets.find((x) => row.cells[x.id]?.length);
@@ -139,17 +152,23 @@ const Row = memo(function Row(props: RowProps) {
     <div ref={measure} data-index={index} style={{ transform: `translateY(${top}px)` }}
       className={s.row} data-key={row.key} data-status={row.status} data-cause={causeCells.length ? true : undefined}
       data-break={causes?.breaks.length ? true : undefined} aria-selected={selected} onClick={() => onSelect(row.key)} onContextMenu={rowMenu}>
-      <div className={s.num}>{row.ref ? row.ref.id : ownTrack && <LangBadge lang={ownTrack.lang} color={colors[ownTrack.id]} />}</div>
+      <div className={s.num}>
+        {row.ref ? row.ref.id : ownTrack && <LangBadge lang={ownTrack.lang} color={colors[ownTrack.id]} />}
+        {splitParent(row.key) && <small className="faint">{row.key.slice(splitRoot(row.key).length).replace(/~/g, '·')}</small>}
+      </div>
       <div className={`${s.time} mono`} onDoubleClick={() => setEditingTime(row.key)} title={t('align.timeHint')}>
         {editingTime
           ? <TimeEditor start={row.start} end={row.end} onDone={(v) => { setEditingTime(null); if (v) onTime(row, v[0], v[1]); }} />
           : <>
             {formatShortTime(row.start)}<br />{formatShortTime(row.end)}
             {timeEdited && <span className={s.editedMark} title={t('align.timeEdited')}><Icon name="clock" size={11} /></span>}
+            {splitParent(row.key) && <span className={s.editedMark} title={t('align.splitPart')}><Icon name="scissors" size={11} /></span>}
             {causes?.breaks.length ? <span className={s.breakMark} title={causes.breaks.join('\n')}><Icon name="alert" size={11} /></span> : null}
+            {qa?.row.length ? <span className={qa.row.some((i) => SEVERITY[i.kind] === 'error') ? s.breakMark : `${s.breakMark} ${s.qaWarnInline}`} title={describeIssues(qa.row, t)}><Icon name="clock" size={11} /></span> : null}
           </>}
       </div>
       <div className={s.cell} dir={reference.dir} onDoubleClick={() => startEdit(reference.id)} onContextMenu={(e) => menu(e, reference.id, row.ref?.id)}>
+        {editingTrack !== reference.id && qaMark(qa?.cells[reference.id])}
         {editingTrack === reference.id
           ? <Editor initial={refText} dir={reference.dir} onDone={(v) => { setEditing(null); if (v !== null) onEdit(row, reference.id, v); }} />
           : row.ref || refText
@@ -167,6 +186,7 @@ const Row = memo(function Row(props: RowProps) {
           </div>,
           <div key={`${tr.id}c`} className={cause ? `${s.cell} ${s.causeCell}` : s.cell} dir={tr.dir}
             onDoubleClick={() => startEdit(tr.id)} onContextMenu={(e) => menu(e, tr.id, units[0]?.cueId)}>
+            {editingTrack !== tr.id && qaMark(qa?.cells[tr.id])}
             {editingTrack === tr.id
               ? <Editor initial={text} dir={tr.dir} onDone={(v) => { setEditing(null); if (v !== null) onEdit(row, tr.id, v); }} />
               : isEdited
@@ -195,7 +215,7 @@ const Row = memo(function Row(props: RowProps) {
   );
 }, (a, b) => a.row === b.row && a.selected === b.selected && a.editingTrack === b.editingTrack && a.editingTime === b.editingTime
   && a.timeEdited === b.timeEdited && a.signature === b.signature && a.targets === b.targets && a.causes === b.causes
-  && a.top === b.top && a.index === b.index);
+  && a.qa === b.qa && a.top === b.top && a.index === b.index);
 
 /** What the screen can ask the table to do (it only renders the rows on screen, so rows are reached by key). */
 export interface GridHandle {
@@ -228,7 +248,7 @@ export function GridTable({ scroller, handle, onScroll, busy, ...props }: TableP
   busy?: boolean;
 }) {
   const t = useT();
-  const { rows, reference, targets, selectedKey, editing, editedKeys, machineKeys, timedKeys, editingTime, textOf, causes } = props;
+  const { rows, reference, targets, selectedKey, editing, editedKeys, machineKeys, timedKeys, editingTime, textOf, causes, qa, notes } = props;
   const columns = `56px 84px minmax(0, 1fr) ${targets.map(() => '38px minmax(0, 1fr)').join(' ')} 34px`;
   const ids = [reference.id, ...targets.map((x) => x.id)];
   const targetIds = targets.map((x) => x.id);
@@ -267,12 +287,14 @@ export function GridTable({ scroller, handle, onScroll, busy, ...props }: TableP
         {items.map((item) => {
           const row = rows[item.index];
           const edited = new Set<string>(), machine = new Set<string>();
+          const machineNotes: Record<string, string> = {};
           for (const id of ids) {
             const key = `${id}|${row.key}`;
             if (editedKeys.has(key)) edited.add(id);
             if (machineKeys.has(key)) machine.add(id);
+            if (notes[key]) machineNotes[id] = notes[key];
           }
-          const signature = [...edited].map((id) => `${id}${machine.has(id) ? '*' : ''}=${textOf(row, id)}`).join('\u0001');
+          const signature = [...edited].map((id) => `${id}${machine.has(id) ? '*' : ''}=${textOf(row, id)}${machineNotes[id] ? `#${machineNotes[id]}` : ''}`).join('\u0001');
           return (
             <Row
               key={row.key}
@@ -286,6 +308,8 @@ export function GridTable({ scroller, handle, onScroll, busy, ...props }: TableP
               editingTime={editingTime === row.key}
               timeEdited={timedKeys.has(row.key)}
               causes={causes.get(row.key)}
+              qa={qa.get(row.key)}
+              machineNotes={machineNotes}
               signature={signature}
               edited={edited}
               machine={machine}

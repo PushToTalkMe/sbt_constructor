@@ -2,6 +2,7 @@ import { useEffect, useState, useTransition } from 'react';
 import { AlignScreen } from '@features/align/AlignScreen';
 import { DisputesDialog } from '@features/disputes/DisputesDialog';
 import { ExportScreen } from '@features/export/ExportScreen';
+import { FixAllDialog } from '@features/fixAll/FixAllDialog';
 import { HoverTranslate } from '@features/hoverTranslate/HoverTranslate';
 import { ImportScreen } from '@features/import/ImportScreen';
 import { useProject, type Tab } from '@features/project/store';
@@ -140,6 +141,7 @@ export function App() {
       </main>
       {toast && <div className={s.toast} role="status">{toast}</div>}
       <DisputesDialog />
+      <FixAllDialog />
       <HoverTranslate />
     </div>
   );

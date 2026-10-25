@@ -1,6 +1,6 @@
 /** Helpers for the simple tags subtitle text carries (<i>, <b>, <u>, <font>). */
 
-const TAG_RE = /<\/?(i|b|u|font)\b[^>]*>/gi;
+export const TAG_RE = /<\/?(i|b|u|font)\b[^>]*>/gi;
 
 export const stripTags = (text: string) => text.replace(TAG_RE, '');
 

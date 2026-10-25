@@ -2,10 +2,11 @@
  * How subtitle text sits on screen: visible length (without tags and direction marks),
  * balanced two-line wrapping, and direction marks for right-to-left lines.
  */
-import { isDialogueLine, stripTags } from '../formats/tags';
+import { isDialogueLine, stripTags, TAG_RE } from '../formats/tags';
 
 /** Invisible direction marks: LRM, RLM, embeddings (LRE…RLO, PDF), isolates. */
 export const BIDI_MARKS_RE = /[‎‏‪-‮⁦-⁩]/g;
+const BIDI_MARK_RE = /[‎‏‪-‮⁦-⁩]/;
 const EMBEDDINGS_RE = /[‪-‮⁦-⁩]/g;
 
 export const plainText = (text: string) => stripTags(text).replace(BIDI_MARKS_RE, '');
@@ -28,36 +29,54 @@ const BREAK_AFTER_RE = /[,.;:!?،؛…—–]$/u;
  * A break after punctuation wins over a slightly better balance; breaks that keep both lines within `maxLine` win over all others.
  */
 export function splitBalanced(line: string, maxLine = Infinity): [string, string] | null {
+  const n = line.length;
   const cjk = !line.includes(' ') && NO_SPACES_RE.test(line);
-  const total = visibleLength(line);
   // inTag[i]: the character belongs to a tag like <font color="…">, whose spaces are no place to break.
   const inTag: boolean[] = [];
-  for (let i = 0, open = false; i < line.length; i++) {
+  for (let i = 0, open = false; i < n; i++) {
     if (line[i] === '<') open = true;
     inTag[i] = open;
     if (line[i] === '>') open = false;
   }
-  let best: [string, string] | null = null, bestScore = Infinity;
-  for (let i = 1; i < line.length; i++) {
+  // vis[i]: visible characters in line.slice(0, i) — counted once, so every break is measured in constant time.
+  const hidden = new Uint8Array(n);
+  for (const m of line.matchAll(TAG_RE)) hidden.fill(1, m.index, m.index + m[0].length);
+  const vis = new Int32Array(n + 1);
+  for (let i = 0; i < n; i++) {
+    const c = line.charCodeAt(i);
+    const shown = !hidden[i] && !(c >= 0xdc00 && c <= 0xdfff) && !BIDI_MARK_RE.test(line[i]);
+    vis[i + 1] = vis[i] + (shown ? 1 : 0);
+  }
+  const total = vis[n];
+  const visibleAt = (i: number) => !hidden[i] && vis[i + 1] > vis[i];
+  const lastVisible = (end: number) => { let p = end - 1; while (p >= 0 && (!visibleAt(p) || /\s/.test(line[p]))) p--; return p; };
+  const firstVisible = (from: number) => { let p = from; while (p < n && !visibleAt(p)) p++; return p; };
+  let best: [number, number, number] | null = null, bestScore = Infinity; // [end of first, start of second]
+  for (let i = 1; i < n; i++) {
     const ch = line[i];
     if (inTag[i] && ch !== '<') continue;
-    let first: string, second: string;
+    let j: number, k: number;
     if (cjk) {
       if (/[\uDC00-\uDFFF]/.test(ch)) continue; // inside a surrogate pair
-      first = line.slice(0, i); second = line.slice(i);
-      if (NO_LINE_START_RE.test(stripTags(second))) continue;
+      j = i; k = i;
+      if (NO_LINE_START_RE.test(line[firstVisible(i)] ?? '')) continue;
     } else {
       if (ch !== ' ') continue;
-      first = line.slice(0, i).trimEnd(); second = line.slice(i + 1).trimStart();
+      j = i; while (j > 0 && /\s/.test(line[j - 1])) j--;
+      k = i + 1; while (k < n && /\s/.test(line[k])) k++;
     }
-    if (!visibleLength(first) || !visibleLength(second)) continue;
-    const a = visibleLength(first), b = visibleLength(second);
+    const a = vis[j], b = total - vis[k];
+    if (!a || !b) continue;
     // Balanced lines; a break after punctuation is worth some imbalance; slightly prefer a longer bottom line.
-    const score = Math.abs(a - b) - (BREAK_AFTER_RE.test(plainText(first).trimEnd()) ? total * 0.35 : 0) - (b >= a ? 0.5 : 0)
-      + (a > maxLine || b > maxLine ? 1000 : 0);
-    if (score < bestScore) { bestScore = score; best = [first, second]; }
+    // A second line starting with a dash would look like another speaker.
+    const p = lastVisible(j), q = firstVisible(k);
+    const afterPunct = p >= 0 && BREAK_AFTER_RE.test(line[p]);
+    const dash = /[-–—]/.test(line[q] ?? '') && /\s/.test(line[firstVisible(q + 1)] ?? '');
+    const score = Math.abs(a - b) - (afterPunct ? total * 0.35 : 0) - (b >= a ? 0.5 : 0) + (dash ? 500 : 0) + (a > maxLine || b > maxLine ? 1000 : 0);
+    if (score < bestScore) { bestScore = score; best = [j, k, i]; }
   }
-  return best;
+  if (!best) return null;
+  return cjk ? [line.slice(0, best[2]), line.slice(best[2])] : [line.slice(0, best[0]), line.slice(best[1])];
 }
 
 /** Text split by speakers: a line starting a new speaker ("- …") begins a part, other lines continue the current one. */

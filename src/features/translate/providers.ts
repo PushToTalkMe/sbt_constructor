@@ -86,15 +86,18 @@ export async function listModels(s: LlmSettings, signal?: AbortSignal): Promise<
 /** Local models can be slow; one request may take minutes on a weak machine. */
 const REQUEST_TIMEOUT = 5 * 60_000;
 
-/** One chat request; returns the answer text. */
-export async function chat(s: LlmSettings, messages: ChatMessage[], signal?: AbortSignal): Promise<string> {
+/**
+ * One chat request; returns the answer text. `json` asks Ollama for a JSON answer (other servers differ in how they
+ * support it, so there the prompt alone asks for JSON).
+ */
+export async function chat(s: LlmSettings, messages: ChatMessage[], signal?: AbortSignal, json = false): Promise<string> {
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
   if (s.kind === 'ollama') {
     const res = await httpFetch(`${base(s.url)}/api/chat`, {
       method: 'POST',
       headers: headers(s),
-      body: JSON.stringify({ model: s.model, messages, stream: false, options: { temperature: 0.2, num_ctx: 8192 } }),
+      body: JSON.stringify({ model: s.model, messages, stream: false, ...(json ? { format: 'json' } : {}), options: { temperature: 0.2, num_ctx: 8192 } }),
       signal: combined,
     });
     if (!res.ok) throw new Error(await responseError(res));

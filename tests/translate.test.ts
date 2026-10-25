@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { runAlignment } from '../src/core/project';
 import { speakerParts } from '../src/core/text/layout';
 import { offlineRoute, pickModels, type CatalogRecord } from '../src/core/translate/offlineCatalog';
+import { buildReviewMessages, CONTINUES, parseReview } from '../src/core/translate/review';
 import { translateTasks, type ChatFn } from '../src/core/translate/batch';
 import { glossaryPairs, hasTerm } from '../src/core/translate/glossary';
 import { extractNames, matchNames } from '../src/core/translate/names';
@@ -85,6 +86,51 @@ describe('batches', () => {
     const { chat } = fakeChat(() => false);
     const run = translateTasks(tasks, async (m, s) => { controller.abort(); return chat(m, s); }, { from: 'en', to: 'ru', glossary: [], batchSize: 2, signal: controller.signal });
     await expect(run).rejects.toThrow();
+  });
+});
+
+describe('meaning review', () => {
+  const rows = [
+    { key: 'r:1', texts: { ru: 'Привет, Энди!', fa: 'خداحافظ', en: 'Hi, Andie!' } },
+    { key: 'r:2', texts: { ru: 'Пока.', fa: '', en: 'Bye.' } },
+  ];
+  it('shows every language of a row together and asks for JSON', () => {
+    const [system, user] = buildReviewMessages({ reference: 'ru', langs: ['fa', 'en'], rows, context: [], glossary: [['Энди', 'اندی']], explainIn: 'ru', limits: { line: { fa: 42, en: 40 }, lines: 2 } });
+    expect(system.content).toContain('The reference is Russian (ru)');
+    expect(system.content).toContain('at most 2 lines of at most this many characters (fa: 42, en: 40)');
+    expect(system.content).toContain('in Russian saying what was wrong');
+    expect(system.content).toContain('Энди → اندی');
+    expect(user.content).toContain('[1] ru: Привет, Энди! | fa: خداحافظ | en: Hi, Andie!');
+    expect(user.content).toContain('[2] ru: Пока. | fa: — | en: Bye.');
+  });
+
+  it('reads corrections from a wrapped answer and ignores lines that are fine', () => {
+    const answer = 'Here you go:\n```json\n{"rows":[{"n":1,"fa":{"fix":"سلام، اندی!","why":"противоположный смысл"},"en":"ok"},{"n":2,"fa":{"fix":"خداحافظ.","why":"нет строки"},"en":{"fix":"Bye.","why":"same"}}]}\n```';
+    expect(parseReview(answer, { rows, langs: ['fa', 'en'] })).toEqual([
+      { key: 'r:1', lang: 'fa', fix: 'سلام، اندی!', why: 'противоположный смысл' },
+      { key: 'r:2', lang: 'fa', fix: 'خداحافظ.', why: 'нет строки' },
+    ]);
+    expect(parseReview('no idea', { rows, langs: ['fa'] })).toBeNull();
+  });
+
+  it('asks to shorten lines too fast to read — the reference too — and leaves a continued line alone', () => {
+    const marked = [
+      { key: 'r:5~1', texts: { ru: 'Я хочу писать о важном, о политике и о выборах.', fa: 'می خوام بنویسم', en: 'I want to write.' }, shorten: { ru: 30 } },
+      { key: 'r:5~2', texts: { ru: 'О том, что мне интересно.', fa: CONTINUES, en: 'Things I like.' } },
+    ];
+    const input = { reference: 'ru', langs: ['fa', 'en'], rows: marked, context: [], glossary: [], explainIn: 'ru' };
+    const [system, user] = buildReviewMessages(input);
+    expect(user.content).toContain('[1] {shorten ru ≤ 30} ru: Я хочу писать');
+    expect(user.content).toContain('[2] ru: О том, что мне интересно. | fa: ↑ | en: Things I like.');
+    expect(system.content).toContain('{shorten ru ≤ 38}');
+    expect(system.content).toContain('"↑" means');
+    const answer = '{"rows":[{"n":1,"ru":{"fix":"Хочу писать о политике.","why":"длинно"},"fa":"ok"},{"n":2,"fa":{"fix":"چیزی","why":"нет"},"ru":{"fix":"Другое.","why":"?"}}]}';
+    expect(parseReview(answer, input)).toEqual([{ key: 'r:5~1', lang: 'ru', fix: 'Хочу писать о политике.', why: 'длинно' }]);
+
+    // No reference line: only the marked line may change.
+    const noRef = [{ key: 'o:2', texts: { ru: '', fa: 'یک جمله خیلی طولانی که نمی شود خواند', en: 'Hello there.' }, shorten: { fa: 20 } }];
+    const reply = '{"rows":[{"n":1,"fa":{"fix":"جمله کوتاه","why":"длинно"},"en":{"fix":"Hi.","why":"?"}}]}';
+    expect(parseReview(reply, { ...input, rows: noRef })).toEqual([{ key: 'o:2', lang: 'fa', fix: 'جمله کوتاه', why: 'длинно' }]);
   });
 });
 

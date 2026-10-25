@@ -7,10 +7,11 @@ import { create } from 'zustand';
 import type { Resolution } from '@core/align/pair';
 import { decodeBytes, guessLanguage, isRtlLanguage } from '@core/encoding';
 import { parseSubtitles } from '@core/formats';
-import { unitsText, type MergedLook } from '@core/merge/export';
+import type { MergedLook } from '@core/merge/export';
 import type { Track } from '@core/model/types';
 import { MAX_TRACKS, type RunInput, type RunOutput } from '@core/project';
-import { DEFAULT_QA, type FixSet, type QaSettings } from '@core/quality/check';
+import { baseText, splitParent, withTiming, type GridRow, type RowTime } from '@core/merge/grid';
+import { DEFAULT_QA, fixAll, ISSUE_KINDS, type FixSet, type QaSettings } from '@core/quality/check';
 import type { Anchor } from '@core/sync/sync';
 import type { GlossaryEntry } from '@core/translate/glossary';
 import { readFileBytes } from '@platform/files';
@@ -26,7 +27,8 @@ export interface ExportFiles {
   vtt: boolean;
 }
 
-export type RowTimes = Record<string, { start: number; end: number }>;
+/** Row key → times changed by hand or by a quality fix, and rows cut in two. */
+export type RowTimes = Record<string, RowTime>;
 
 /** Everything that survives a reload. */
 export interface ProjectData {
@@ -39,6 +41,8 @@ export interface ProjectData {
   edits: Record<string, string>;
   /** Edit keys whose text came from a model and was not reviewed yet. */
   machine: Record<string, true>;
+  /** Edit key → why the model changed the line (meaning check). */
+  notes: Record<string, string>;
   /** Row key → times changed by hand or by a quality fix (shared by all tracks). */
   timing: RowTimes;
   glossary: GlossaryEntry[];
@@ -54,7 +58,7 @@ export interface ProjectData {
 }
 
 /** The part of the project that undo/redo restores. */
-type Snapshot = Pick<ProjectData, 'tracks' | 'referenceId' | 'removed' | 'anchors' | 'resolutions' | 'edits' | 'machine' | 'timing'>;
+type Snapshot = Pick<ProjectData, 'tracks' | 'referenceId' | 'removed' | 'anchors' | 'resolutions' | 'edits' | 'machine' | 'notes' | 'timing'>;
 
 interface HistoryEntry {
   /** What the action was, for the undo/redo button titles. */
@@ -66,6 +70,21 @@ export interface TextChange {
   trackId: string;
   rowKey: string;
   text: string;
+  /** Why a model changed it (shown on the ✨ mark). */
+  note?: string;
+}
+
+/** What "Fix everything" should do. */
+export interface FixEverything {
+  credits: boolean;
+  disputes: boolean;
+  quality: boolean;
+}
+
+export interface FixReport {
+  credits: number;
+  disputes: number;
+  fixes: number;
 }
 
 interface ProjectState extends ProjectData {
@@ -100,6 +119,15 @@ interface ProjectState extends ProjectData {
   /** Model output: written as edits and marked for review (the caller records history once per job). */
   applyTranslations(changes: readonly TextChange[]): void;
   applyFixes(fixes: FixSet): void;
+  /** Every automatic quality fix, repeated until nothing is left (halves of cut rows need a pass of their own). No history: part of the caller's step. Returns the number of fixes. */
+  polishQuality(): number;
+  /** A half of a row cut in two → the whole row again. */
+  unsplit(rowKey: string): void;
+  /**
+   * The recommended choice everywhere, as one undo step: remove translator ads, resolve disputed places as
+   * suggested (both followed by a new alignment), then apply every automatic quality fix.
+   */
+  fixEverything(what: FixEverything): Promise<FixReport>;
   addTranslatedTrack(track: Track): Promise<void>;
   setGlossary(glossary: GlossaryEntry[]): void;
   setQa(patch: Partial<QaSettings>): void;
@@ -131,6 +159,7 @@ const EMPTY: ProjectData = {
   resolutions: {},
   edits: {},
   machine: {},
+  notes: {},
   timing: {},
   glossary: [],
   qa: DEFAULT_QA,
@@ -178,8 +207,45 @@ function normalizeOrder(order: readonly string[], tracks: readonly Track[], refe
 
 const snap = (s: ProjectData): Snapshot => ({
   tracks: s.tracks, referenceId: s.referenceId, removed: s.removed, anchors: s.anchors,
-  resolutions: s.resolutions, edits: s.edits, machine: s.machine, timing: s.timing,
+  resolutions: s.resolutions, edits: s.edits, machine: s.machine, notes: s.notes, timing: s.timing,
 });
+
+/** Text of a track in a row with edits — the same rule as features/project/selectors (kept here to avoid an import cycle). */
+const textOfState = (s: ProjectData) => (row: GridRow, id: string) => s.edits[`${id}|${row.key}`] ?? baseText(row, id, s.referenceId);
+
+/**
+ * The project with a set of quality fixes applied: text edits (an edit back to the original text is dropped),
+ * new times, and rows cut in two (a ✨ mark of a cut line goes to both halves).
+ */
+function withFixes(s: ProjectData & { run: RunOutput | null }, fixes: FixSet): Pick<ProjectData, 'edits' | 'timing' | 'machine' | 'notes'> {
+  const edits = { ...s.edits }, timing = { ...s.timing }, machine = { ...s.machine }, notes = { ...s.notes };
+  const rows = new Map(withTiming(s.run?.grid ?? [], s.timing).map((r) => [r.key, r]));
+  for (const f of fixes.texts) {
+    const key = `${f.trackId}|${f.rowKey}`;
+    const row = rows.get(f.rowKey);
+    if (row && baseText(row, f.trackId, s.referenceId) === f.text) delete edits[key]; else edits[key] = f.text;
+  }
+  for (const f of fixes.timing) timing[f.rowKey] = { start: f.start, end: f.end };
+  for (const f of fixes.splits) {
+    const row = rows.get(f.rowKey);
+    if (!row) continue;
+    timing[f.rowKey] = { start: row.start, end: row.end, split: { at: f.at, parts: f.parts } };
+    for (const [trackId, halves] of Object.entries(f.parts)) {
+      const key = `${trackId}|${f.rowKey}`;
+      if (!machine[key]) continue;
+      halves.forEach((text, n) => {
+        if (!text) return;
+        const half = `${trackId}|${f.rowKey}~${n + 1}`;
+        edits[half] = text;
+        machine[half] = true;
+        if (notes[key]) notes[half] = notes[key];
+      });
+    }
+  }
+  return { edits, timing, machine, notes };
+}
+
+const fixCount = (f: FixSet) => f.texts.length + f.timing.length + f.splits.length;
 
 /** Did anything that "Свести всё" depends on change? Edits and timing are applied on top of the result. */
 const alignmentChanged = (a: Snapshot, b: Snapshot) =>
@@ -285,6 +351,7 @@ export const useProject = create<ProjectState>((set, get) => {
           resolutions: omitKey(s.resolutions, id),
           edits: omitTrackKeys(s.edits, id),
           machine: omitTrackKeys(s.machine, id),
+          notes: omitTrackKeys(s.notes, id),
           run: null,
           stale: true,
         };
@@ -373,7 +440,11 @@ export const useProject = create<ProjectState>((set, get) => {
       if (text === null ? !(key in s.edits) && !s.machine[key] : s.edits[key] === text && !s.machine[key]) return;
       s.remember('history.edit');
       // A person looked at the text, so it is no longer an unchecked machine translation.
-      set((cur) => ({ edits: text === null ? omitKey(cur.edits, key) : { ...cur.edits, [key]: text }, machine: omitKey(cur.machine, key) }));
+      set((cur) => ({
+        edits: text === null ? omitKey(cur.edits, key) : { ...cur.edits, [key]: text },
+        machine: omitKey(cur.machine, key),
+        notes: omitKey(cur.notes, key),
+      }));
     },
 
     setTiming(rowKey, times) {
@@ -384,31 +455,83 @@ export const useProject = create<ProjectState>((set, get) => {
     applyTranslations(changes) {
       if (!changes.length) return;
       set((s) => {
-        const edits = { ...s.edits }, machine = { ...s.machine };
+        const edits = { ...s.edits }, machine = { ...s.machine }, notes = { ...s.notes };
         for (const c of changes) {
           const key = `${c.trackId}|${c.rowKey}`;
           edits[key] = c.text;
           machine[key] = true;
+          if (c.note) notes[key] = c.note; else delete notes[key];
         }
-        return { edits, machine };
+        return { edits, machine, notes };
       });
     },
 
-    applyFixes(fixes) {
-      if (!fixes.texts.length && !fixes.timing.length) return;
-      get().remember('history.fix');
-      set((s) => {
-        const edits = { ...s.edits }, timing = { ...s.timing };
-        const rows = new Map((s.run?.grid ?? []).map((r) => [r.key, r]));
-        for (const f of fixes.texts) {
-          const key = `${f.trackId}|${f.rowKey}`;
-          const row = rows.get(f.rowKey);
-          // Back to the original text → no edit at all.
-          const original = row && (f.trackId === s.referenceId ? row.ref?.text ?? '' : unitsText(row.cells[f.trackId] ?? []));
-          if (original === f.text) delete edits[key]; else edits[key] = f.text;
+    async fixEverything(what) {
+      const report: FixReport = { credits: 0, disputes: 0, fixes: 0 };
+      const s0 = get();
+      if (!s0.run) return report;
+      s0.remember('history.fixAll');
+      // 1. Ads out and disputes resolved as suggested: both change the alignment.
+      const removed = { ...s0.removed }, resolutions = { ...s0.resolutions };
+      for (const tr of s0.run.tracks) {
+        if (what.credits) {
+          const ids = tr.causes.flatMap((c) => (c.kind === 'credits' ? c.cueIds : []));
+          if (ids.length) { removed[tr.trackId] = [...new Set([...(removed[tr.trackId] ?? []), ...ids])]; report.credits += ids.length; }
         }
-        for (const f of fixes.timing) timing[f.rowKey] = { start: f.start, end: f.end };
-        return { edits, timing };
+        if (what.disputes && tr.alignment.disputes.length) {
+          resolutions[tr.trackId] = { ...(resolutions[tr.trackId] ?? {}) };
+          for (const d of tr.alignment.disputes) resolutions[tr.trackId][d.cueId] = d.suggestion;
+          report.disputes += tr.alignment.disputes.length;
+        }
+      }
+      if (report.credits || report.disputes) {
+        set({ removed, resolutions });
+        await get().alignAll();
+      }
+      // 2. Every automatic quality fix on the new rows (part of the same undo step).
+      if (what.quality) report.fixes = get().polishQuality();
+      return report;
+    },
+
+    polishQuality() {
+      let total = 0;
+      // Cut rows get their own pass (their halves may need new times or another cut); a few passes are always enough.
+      for (let pass = 0; pass < 6; pass++) {
+        const s = get();
+        if (!s.run) break;
+        const input = { rows: withTiming(s.run.grid, s.timing), tracks: s.tracks, textOf: textOfState(s), settings: s.qa, glossary: s.glossary };
+        const fixes = fixAll(input, new Set(ISSUE_KINDS));
+        if (!fixCount(fixes)) break;
+        total += pass === 0 ? fixCount(fixes) : fixes.splits.length;
+        set(withFixes(s, fixes));
+      }
+      return total;
+    },
+
+    applyFixes(fixes) {
+      if (!fixCount(fixes)) return;
+      get().remember('history.fix');
+      set((s) => withFixes(s, fixes));
+    },
+
+    unsplit(rowKey) {
+      const parent = splitParent(rowKey);
+      if (!parent) return;
+      get().remember('history.unsplit');
+      set((s) => {
+        const timing = { ...s.timing };
+        const entry = timing[parent];
+        if (entry) {
+          const { start, end } = entry;
+          const grid = s.run?.grid.find((r) => r.key === parent);
+          // Times the cut kept from the row itself are no hand-made change.
+          const same = !grid || (Math.abs(grid.start - start) < 0.0005 && Math.abs(grid.end - end) < 0.0005);
+          if (same || splitParent(parent)) delete timing[parent]; else timing[parent] = { start, end };
+        }
+        const inside = (rowKey: string) => rowKey.startsWith(`${parent}~`);
+        const drop = <T,>(o: Record<string, T>) => Object.fromEntries(Object.entries(o).filter(([k]) => !inside(k.slice(k.indexOf('|') + 1))));
+        for (const k of Object.keys(timing)) if (inside(k)) delete timing[k];
+        return { timing, edits: drop(s.edits), machine: drop(s.machine), notes: drop(s.notes), selectedKey: parent };
       });
     },
 
@@ -448,7 +571,7 @@ useProject.subscribe((s) => {
   saveTimer = setTimeout(() => {
     const data: ProjectData = {
       tracks: s.tracks, referenceId: s.referenceId, removed: s.removed, anchors: s.anchors, resolutions: s.resolutions,
-      edits: s.edits, machine: s.machine, timing: s.timing, glossary: s.glossary, qa: s.qa,
+      edits: s.edits, machine: s.machine, notes: s.notes, timing: s.timing, glossary: s.glossary, qa: s.qa,
       look: s.look, order: s.order, exportEncoding: s.exportEncoding, exportFiles: s.exportFiles, rtlMarks: s.rtlMarks, baseName: s.baseName,
     };
     try { localStorage.setItem(STORE_KEY, JSON.stringify(data)); } catch { /* quota exceeded or storage disabled */ }

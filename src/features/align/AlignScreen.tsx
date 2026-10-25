@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { GridRow } from '@core/merge/grid';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { splitParent, type GridRow } from '@core/merge/grid';
+import { checkQuality, fixAll, issueFixSet, type IssueKind } from '@core/quality/check';
+import { useFixAll } from '@features/fixAll/FixAllDialog';
 import { colorIndex, defaultPreviewRow, editKey, makeTextOf, useRows } from '@features/project/selectors';
 import { useProject } from '@features/project/store';
 import { translateCell, useJob } from '@features/translate/jobs';
@@ -7,6 +9,7 @@ import { translate, useI18n, useT } from '@shared/i18n';
 import { Button, Chip, Icon } from '@shared/ui';
 import s from './AlignScreen.module.css';
 import { mapCauses, type CauseMap } from './causeText';
+import { qaByRow } from './qaMarks';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { GridTable, type CellTarget, type GridHandle } from './GridTable';
 import { Overview } from './Overview';
@@ -40,6 +43,11 @@ export function AlignScreen() {
   );
   /** Rows marked red, in film order: for the overview strip and "go to the next cause". */
   const causeRows = useMemo(() => rows.filter((r) => causes.byRow.has(r.key)), [rows, causes]);
+  // Quality errors and warnings, computed from deferred inputs so typing and scrolling never wait for the check.
+  const qaInput = useDeferredValue(useMemo(() => ({ rows, tracks, textOf, settings: st.qa, glossary: st.glossary }), [rows, tracks, textOf, st.qa, st.glossary]));
+  const issues = useMemo(() => (run ? checkQuality(qaInput) : []), [run, qaInput]);
+  const qa = useMemo(() => qaByRow(issues), [issues]);
+  const qaCount = useMemo(() => [...qa.values()].reduce((n, m) => n + m.row.length + Object.values(m.cells).reduce((k, l) => k + l.length, 0), 0), [qa]);
   const selected = rows.find((r) => r.key === selectedKey) ?? null;
   // Without a selection the preview shows the first row where every language has text.
   const previewRow = selected ?? defaultPreviewRow(rows, tracks.map((tr) => tr.id), textOf);
@@ -110,12 +118,31 @@ export function AlignScreen() {
       }
       items.push({ icon: 'unlink', label: t('menu.own'), onClick: () => void st.resolve([{ trackId, cueId, resolution: { kind: 'own' } }]) });
     }
+    // Quality issues of this cell (and of the row's timing) that have an automatic fix.
+    const cellIssues = qa.get(row.key)?.cells[trackId] ?? [];
+    const rowIssues = (qa.get(row.key)?.row ?? []).filter((i) => i.fix);
+    const fixable = cellIssues.filter((i) => i.fix).length + rowIssues.length;
+    if (fixable) {
+      items.push('sep', {
+        icon: 'wand', label: t('menu.fixIssues', { n: fixable }), onClick: () => {
+          const all = [...cellIssues, ...rowIssues];
+          // A cut row takes the cell's other fixes into its halves; otherwise text fixes and the row's new times.
+          const cut = all.find((i) => i.fix?.kind === 'split');
+          if (cut) { st.applyFixes(issueFixSet(cut)); return; }
+          const kinds = new Set<IssueKind>(cellIssues.map((i) => i.kind));
+          const texts = fixAll(qaInput, kinds, new Set([trackId])).texts.filter((f) => f.rowKey === row.key);
+          const timed = all.find((i) => i.fix?.kind === 'timing');
+          st.applyFixes({ texts, timing: timed ? issueFixSet(timed).timing : [], splits: [] });
+        },
+      });
+    }
     items.push('sep', { icon: 'edit', label: t('menu.edit'), hint: '2×', onClick: () => setEditing({ rowKey: row.key, trackId }) });
     if (!jobBusy) items.push({ icon: 'sparkles', label: t('menu.translate'), onClick: () => void translateCell(row, trackId) });
     if (machine[key]) items.push({ icon: 'check', label: t('menu.accept'), onClick: () => st.editText(trackId, row.key, textOf(row, trackId)) });
     if (key in edits) items.push({ icon: 'undo', label: t('menu.resetText'), onClick: () => st.editText(trackId, row.key, null) });
     items.push('sep', { icon: 'clock', label: t('menu.editTime'), hint: '2×', onClick: () => setEditingTime(row.key) });
     if (timing[row.key]) items.push({ icon: 'undo', label: t('menu.resetTime'), onClick: () => st.setTiming(row.key, null) });
+    if (splitParent(row.key)) items.push({ icon: 'link', label: t('menu.unsplit'), onClick: () => st.unsplit(row.key) });
     const removedCount = removed[trackId]?.length ?? 0;
     if (removedCount) items.push('sep', { icon: 'undo', label: t('menu.restore', { n: removedCount }), onClick: () => void st.restoreCues(trackId) });
     return items;
@@ -124,18 +151,22 @@ export function AlignScreen() {
   return (
     <div className={s.screen}>
       <div className={s.banner}>
-        <span className={running ? `${s.ok} spin` : s.ok}><Icon name={running ? 'refresh' : 'checkCircle'} /></span>
-        <b>{running ? t('align.running') : t('align.done')}</b>
-        <Chip tone="ok">{t('align.pairs', { n: pairs.toLocaleString() })}</Chip>
-        {causeCount > 0 && <Chip tone="bad" icon="alert" onClick={nextCause} title={t('align.nextCause')}>{t('align.causes', { n: causeCount })}</Chip>}
-        {disputes > 0 && <Chip tone="warn">{t('align.disputes', { n: disputes })}</Chip>}
-        {refOnly > 0 && <Chip>{t('align.refOnly', { n: refOnly })}</Chip>}
-        {own > 0 && <Chip>{t('align.own', { n: own })}</Chip>}
-        {unchecked > 0 && <Chip tone="accent" icon="sparkles" title={t('translate.machine')}>{t('align.unchecked', { n: unchecked })}</Chip>}
-        <div className="grow" />
-        {stale && <span className={s.stale}>{t('align.stale')}</span>}
-        <Button icon="refresh" disabled={running} onClick={() => void st.alignAll()}>{t('action.realign')}</Button>
-        <Button variant="primary" disabled={!disputes} onClick={() => st.openDisputes(true)}>{t('action.resolve', { n: disputes })}<Icon name="arrowRight" /></Button>
+        <div className={s.bannerStatus}>
+          <span className={running ? `${s.ok} spin` : s.ok}><Icon name={running ? 'refresh' : 'checkCircle'} /></span>
+          <b>{running ? t('align.running') : t('align.done')}</b>
+          <Chip tone="ok">{t('align.pairs', { n: pairs.toLocaleString() })}</Chip>
+          {causeCount > 0 && <Chip tone="bad" icon="alert" onClick={nextCause} title={t('align.nextCause')}>{t('align.causes', { n: causeCount })}</Chip>}
+          {refOnly > 0 && <Chip>{t('align.refOnly', { n: refOnly })}</Chip>}
+          {own > 0 && <Chip>{t('align.own', { n: own })}</Chip>}
+          {unchecked > 0 && <Chip tone="accent" icon="sparkles" title={t('translate.machine')}>{t('align.unchecked', { n: unchecked })}</Chip>}
+          {qaCount > 0 && <Chip tone="warn" icon="alert" onClick={() => st.setTab('quality')} title={t('align.issuesHint')}>{t('align.issues', { n: qaCount })}</Chip>}
+        </div>
+        <div className={s.bannerActions}>
+          {stale && <span className={s.stale}>{t('align.stale')}</span>}
+          <Button icon="refresh" disabled={running} onClick={() => void st.alignAll()}>{t('action.realign')}</Button>
+          {disputes > 0 && <Button onClick={() => st.openDisputes(true)}>{t('action.resolve', { n: disputes })}<Icon name="arrowRight" /></Button>}
+          <Button variant="primary" icon="wand" disabled={running} onClick={() => useFixAll.getState().setOpen(true)}>{t('fixAll.button')}</Button>
+        </div>
       </div>
       <div className={s.overviewBar}>
         <span className={s.label}>{t('align.film')}</span>
@@ -157,6 +188,8 @@ export function AlignScreen() {
             machineKeys={machineKeys}
             timedKeys={timedKeys}
             causes={causes.byRow}
+            qa={qa}
+            notes={st.notes}
             selectedKey={selectedKey}
             onSelect={st.select}
             onMenu={(target, x, y) => setMenu({ target, x, y })}
