@@ -160,6 +160,11 @@ export function AlignScreen() {
           {own > 0 && <Chip>{t('align.own', { n: own })}</Chip>}
           {unchecked > 0 && <Chip tone="accent" icon="sparkles" title={t('translate.machine')}>{t('align.unchecked', { n: unchecked })}</Chip>}
           {qaCount > 0 && <Chip tone="warn" icon="alert" onClick={() => st.setTab('quality')} title={t('align.issuesHint')}>{t('align.issues', { n: qaCount })}</Chip>}
+          {st.timeShift !== 0 && (
+            <Chip icon="clock" onClick={() => st.setTab('watch')} title={t('align.shiftedHint')}>
+              {t('align.shifted', { n: `${st.timeShift > 0 ? '+' : '−'}${Math.abs(st.timeShift).toLocaleString(lang, { maximumFractionDigits: 2 })}` })}
+            </Chip>
+          )}
         </div>
         <div className={s.bannerActions}>
           {stale && <span className={s.stale}>{t('align.stale')}</span>}

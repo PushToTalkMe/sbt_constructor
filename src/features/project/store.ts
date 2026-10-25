@@ -18,7 +18,7 @@ import { readFileBytes } from '@platform/files';
 import { translate, useI18n, type MessageKey } from '@shared/i18n';
 import { runInBackground } from './runner';
 
-export type Tab = 'files' | 'align' | 'translate' | 'quality' | 'export';
+export type Tab = 'files' | 'align' | 'translate' | 'quality' | 'watch' | 'export';
 
 export interface ExportFiles {
   merged: boolean;
@@ -45,6 +45,8 @@ export interface ProjectData {
   notes: Record<string, string>;
   /** Row key → times changed by hand or by a quality fix (shared by all tracks). */
   timing: RowTimes;
+  /** Seconds every subtitle is moved by (checked on the user's video); the files stay as loaded. */
+  timeShift: number;
   glossary: GlossaryEntry[];
   qa: QaSettings;
   look: MergedLook;
@@ -58,7 +60,7 @@ export interface ProjectData {
 }
 
 /** The part of the project that undo/redo restores. */
-type Snapshot = Pick<ProjectData, 'tracks' | 'referenceId' | 'removed' | 'anchors' | 'resolutions' | 'edits' | 'machine' | 'notes' | 'timing'>;
+type Snapshot = Pick<ProjectData, 'tracks' | 'referenceId' | 'removed' | 'anchors' | 'resolutions' | 'edits' | 'machine' | 'notes' | 'timing' | 'timeShift'>;
 
 interface HistoryEntry {
   /** What the action was, for the undo/redo button titles. */
@@ -124,6 +126,11 @@ interface ProjectState extends ProjectData {
   /** A half of a row cut in two → the whole row again. */
   unsplit(rowKey: string): void;
   /**
+   * Moves every subtitle of every language by `seconds` (they are early or late on the video). One undo step.
+   * `applied` runs in the same moment the moved rows appear.
+   */
+  shiftAll(seconds: number, applied?: () => void): Promise<void>;
+  /**
    * The recommended choice everywhere, as one undo step: remove translator ads, resolve disputed places as
    * suggested (both followed by a new alignment), then apply every automatic quality fix.
    */
@@ -161,6 +168,7 @@ const EMPTY: ProjectData = {
   machine: {},
   notes: {},
   timing: {},
+  timeShift: 0,
   glossary: [],
   qa: DEFAULT_QA,
   look: 'stack',
@@ -207,7 +215,7 @@ function normalizeOrder(order: readonly string[], tracks: readonly Track[], refe
 
 const snap = (s: ProjectData): Snapshot => ({
   tracks: s.tracks, referenceId: s.referenceId, removed: s.removed, anchors: s.anchors,
-  resolutions: s.resolutions, edits: s.edits, machine: s.machine, notes: s.notes, timing: s.timing,
+  resolutions: s.resolutions, edits: s.edits, machine: s.machine, notes: s.notes, timing: s.timing, timeShift: s.timeShift,
 });
 
 /** Text of a track in a row with edits — the same rule as features/project/selectors (kept here to avoid an import cycle). */
@@ -249,7 +257,17 @@ const fixCount = (f: FixSet) => f.texts.length + f.timing.length + f.splits.leng
 
 /** Did anything that "Свести всё" depends on change? Edits and timing are applied on top of the result. */
 const alignmentChanged = (a: Snapshot, b: Snapshot) =>
-  a.tracks !== b.tracks || a.referenceId !== b.referenceId || a.removed !== b.removed || a.anchors !== b.anchors || a.resolutions !== b.resolutions;
+  a.tracks !== b.tracks || a.referenceId !== b.referenceId || a.removed !== b.removed || a.anchors !== b.anchors || a.resolutions !== b.resolutions
+  || a.timeShift !== b.timeShift;
+
+/** Hand-made times and cut rows moved together with the subtitles. */
+function shiftTiming(timing: RowTimes, seconds: number): RowTimes {
+  const move = (x: number) => Math.max(0, Math.round((x + seconds) * 1000) / 1000);
+  return Object.fromEntries(Object.entries(timing).map(([key, t]) => {
+    const start = move(t.start);
+    return [key, { start, end: Math.max(start + 0.1, move(t.end)), ...(t.split ? { split: { ...t.split, at: move(t.split.at) } } : {}) }];
+  }));
+}
 
 export const useProject = create<ProjectState>((set, get) => {
   /** Runs the alignment again when it is possible, otherwise drops the old result. */
@@ -392,7 +410,7 @@ export const useProject = create<ProjectState>((set, get) => {
       const reference = s.tracks.find((x) => x.id === s.referenceId);
       const targets = s.tracks.filter((x) => x.id !== s.referenceId);
       if (!reference || !targets.length) { set({ notice: t('files.needTwo') }); return; }
-      const input: RunInput = { reference, targets, removed: s.removed, anchors: s.anchors, resolutions: s.resolutions };
+      const input: RunInput = { reference, targets, removed: s.removed, anchors: s.anchors, resolutions: s.resolutions, shift: s.timeShift };
       set({ running: true });
       try {
         const run = await runInBackground(input);
@@ -535,6 +553,27 @@ export const useProject = create<ProjectState>((set, get) => {
       });
     },
 
+    async shiftAll(seconds, applied) {
+      const step = Math.round(seconds * 1000) / 1000;
+      const s = get();
+      const reference = s.tracks.find((x) => x.id === s.referenceId);
+      if (!step || !reference || !s.run) return;
+      const timeShift = Math.round((s.timeShift + step) * 1000) / 1000;
+      s.remember('history.shift');
+      set({ running: true });
+      try {
+        // All languages share the grid, so they move together. The new result, the moved hand-made times and cut rows
+        // arrive in one update — no moment where half of the rows have moved.
+        const run = await runInBackground({
+          reference, targets: s.tracks.filter((x) => x.id !== s.referenceId), removed: s.removed, anchors: s.anchors, resolutions: s.resolutions, shift: timeShift,
+        });
+        set((cur) => ({ run, running: false, stale: false, timeShift, timing: shiftTiming(cur.timing, step) }));
+        applied?.();
+      } catch (error) {
+        set({ running: false, notice: error instanceof Error ? error.message : String(error) });
+      }
+    },
+
     async addTranslatedTrack(track) {
       if (get().tracks.length >= MAX_TRACKS) { set({ notice: t('files.tooMany', { max: MAX_TRACKS }) }); return; }
       get().remember('history.translateTrack');
@@ -571,7 +610,7 @@ useProject.subscribe((s) => {
   saveTimer = setTimeout(() => {
     const data: ProjectData = {
       tracks: s.tracks, referenceId: s.referenceId, removed: s.removed, anchors: s.anchors, resolutions: s.resolutions,
-      edits: s.edits, machine: s.machine, notes: s.notes, timing: s.timing, glossary: s.glossary, qa: s.qa,
+      edits: s.edits, machine: s.machine, notes: s.notes, timing: s.timing, timeShift: s.timeShift, glossary: s.glossary, qa: s.qa,
       look: s.look, order: s.order, exportEncoding: s.exportEncoding, exportFiles: s.exportFiles, rtlMarks: s.rtlMarks, baseName: s.baseName,
     };
     try { localStorage.setItem(STORE_KEY, JSON.stringify(data)); } catch { /* quota exceeded or storage disabled */ }

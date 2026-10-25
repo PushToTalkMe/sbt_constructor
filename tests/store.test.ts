@@ -13,7 +13,7 @@ describe('undo and redo', () => {
   beforeEach(async () => {
     useProject.setState({
       tracks: [track('en', 'en', cues(EN)), track('ru', 'ru', cues(RU, 1.5))],
-      referenceId: 'en', order: ['ru', 'en'], removed: {}, anchors: {}, resolutions: {}, edits: {}, machine: {}, timing: {},
+      referenceId: 'en', order: ['ru', 'en'], removed: {}, anchors: {}, resolutions: {}, edits: {}, machine: {}, timing: {}, timeShift: 0,
       past: [], future: [], run: null,
     });
     await useProject.getState().alignAll();
@@ -75,7 +75,7 @@ describe('fix everything', () => {
   beforeEach(async () => {
     useProject.setState({
       tracks: [track('en', 'en', cues(EN)), track('ru', 'ru', ruWithIssues())],
-      referenceId: 'en', order: ['ru', 'en'], removed: {}, anchors: {}, resolutions: {}, edits: {}, machine: {}, notes: {}, timing: {},
+      referenceId: 'en', order: ['ru', 'en'], removed: {}, anchors: {}, resolutions: {}, edits: {}, machine: {}, notes: {}, timing: {}, timeShift: 0,
       past: [], future: [], run: null,
     });
     await useProject.getState().alignAll();
@@ -118,6 +118,35 @@ describe('fix everything', () => {
     await useProject.getState().undo();
     expect(keys()).toContain(`${rowKey}~1`);
     expect(useProject.getState().past.map((h) => h.label)).toEqual(['history.fixAll']);
+  });
+
+  it('shifts every subtitle of every language — with hand-made times and cut rows — as one undo step', async () => {
+    const st = useProject.getState();
+    const before = st.run!.grid.map((r) => [r.key, r.start, r.end] as const);
+    const offsetBefore = st.run!.tracks[0].sync.globalOffset;
+    st.setTiming('r:3', { start: 8.2, end: 10.4 });
+    useProject.setState((s) => ({ timing: { ...s.timing, 'r:4': { start: 12, end: 14.5, split: { at: 13.2, parts: { en: ['Line', 'number 4.'], ru: ['Строка', 'номер 4.'] } } } } }));
+
+    await useProject.getState().shiftAll(1.5);
+    const after = useProject.getState();
+    expect(after.timeShift).toBe(1.5);
+    for (const [key, start, end] of before) {
+      const row = after.run!.grid.find((r) => r.key === key)!;
+      expect(row.start).toBeCloseTo(start + 1.5, 3);
+      expect(row.end).toBeCloseTo(end + 1.5, 3);
+    }
+    // The alignment itself is the same: the target is as far from the reference as before.
+    expect(after.run!.tracks[0].sync.globalOffset).toBeCloseTo(offsetBefore, 3);
+    expect(after.timing['r:3']).toEqual({ start: 9.7, end: 11.9 });
+    expect(after.timing['r:4'].split!.at).toBe(14.7);
+    // The tracks stay as loaded: the shift is applied when the rows are built.
+    expect(after.tracks[0].cues[0].start).toBe(0);
+    expect(after.past.at(-1)!.label).toBe('history.shift');
+
+    await useProject.getState().undo();
+    expect(useProject.getState().timeShift).toBe(0);
+    expect(useProject.getState().timing['r:3']).toEqual({ start: 8.2, end: 10.4 });
+    expect(useProject.getState().run!.grid.find((r) => r.key === 'r:2')!.start).toBeCloseTo(before.find(([k]) => k === 'r:2')![1], 3);
   });
 
   it('does only what is ticked', async () => {

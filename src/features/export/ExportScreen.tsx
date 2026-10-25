@@ -58,9 +58,12 @@ export function ExportScreen() {
   return (
     <div className={s.screen}>
       <section className={s.main}>
-        <div>
-          <h2 className={s.h}>{t('export.title')}</h2>
-          <p className="muted">{t('export.hint')}</p>
+        <div className={s.titleRow}>
+          <div className="grow">
+            <h2 className={s.h}>{t('export.title')}</h2>
+            <p className="muted">{t('export.hint')}</p>
+          </div>
+          <Button variant="soft" icon="film" onClick={() => st.setTab('watch')}>{t('export.watch')}</Button>
         </div>
         <div className={s.frame}><Stage parts={framedParts} look={look} time={previewRow?.start} /></div>
       </section>

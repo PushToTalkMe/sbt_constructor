@@ -1,4 +1,4 @@
-import { useEffect, useState, useTransition } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
 import { AlignScreen } from '@features/align/AlignScreen';
 import { DisputesDialog } from '@features/disputes/DisputesDialog';
 import { ExportScreen } from '@features/export/ExportScreen';
@@ -9,6 +9,7 @@ import { useProject, type Tab } from '@features/project/store';
 import { QualityScreen } from '@features/quality/QualityScreen';
 import { JobIndicator } from '@features/translate/JobIndicator';
 import { TranslateScreen } from '@features/translate/TranslateScreen';
+import { WatchScreen } from '@features/watch/WatchScreen';
 import { useI18n, useT } from '@shared/i18n';
 import { Button, Icon } from '@shared/ui';
 import s from './App.module.css';
@@ -17,9 +18,9 @@ import { loadDevFiles } from './devLoad';
 
 applySavedTheme();
 
-const TABS: Tab[] = ['files', 'align', 'translate', 'quality', 'export'];
+const TABS: Tab[] = ['files', 'align', 'translate', 'quality', 'watch', 'export'];
 /** Tabs that need loaded tracks. */
-const NEEDS_TRACKS = new Set<Tab>(['align', 'quality', 'export']);
+const NEEDS_TRACKS = new Set<Tab>(['align', 'quality', 'watch', 'export']);
 
 /** Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y — but not while typing, where the field's own undo applies. */
 function useUndoKeys() {
@@ -89,6 +90,11 @@ export function App() {
   const [theme, setTheme] = useState(currentTheme);
   useUndoKeys();
   useNoBrowserMenu();
+  // On a phone the tabs scroll sideways: keep the open one in view.
+  const tabsRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    tabsRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [tab]);
 
   // A saved project is aligned again on start (fast, and the result is not stored).
   useEffect(() => {
@@ -106,7 +112,7 @@ export function App() {
     <div className={s.app}>
       <header className={s.top}>
         <div className={s.brand}><span className={s.logo}><Icon name="subs" size={15} /></span>{t('app.name')}</div>
-        <nav className={s.tabs} aria-label="SubConstructor">
+        <nav ref={tabsRef} className={s.tabs} aria-label="SubConstructor">
           {TABS.map((id) => (
             <button key={id} type="button" className={s.tab} aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}
               disabled={NEEDS_TRACKS.has(id) && !hasTracks}>
@@ -136,6 +142,7 @@ export function App() {
           {shownTab === 'align' && <AlignScreen />}
           {shownTab === 'translate' && <TranslateScreen />}
           {shownTab === 'quality' && <QualityScreen />}
+          {shownTab === 'watch' && <WatchScreen />}
           {shownTab === 'export' && <ExportScreen />}
         </div>
       </main>

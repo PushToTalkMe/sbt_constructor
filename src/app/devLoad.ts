@@ -8,7 +8,7 @@ import { useJob } from '@features/translate/jobs';
 import { useLlm } from '@features/translate/providers';
 import { useI18n } from '@shared/i18n';
 
-const TABS: Tab[] = ['files', 'align', 'translate', 'quality', 'export'];
+const TABS: Tab[] = ['files', 'align', 'translate', 'quality', 'watch', 'export'];
 let started = false;
 
 export async function loadDevFiles(): Promise<void> {
@@ -26,7 +26,7 @@ export async function loadDevFiles(): Promise<void> {
   }
   const st = useProject.getState();
   st.tracks.forEach((tr) => st.removeTrack(tr.id));
-  useProject.setState({ edits: {}, machine: {}, notes: {}, timing: {}, glossary: [] });
+  useProject.setState({ edits: {}, machine: {}, notes: {}, timing: {}, timeShift: 0, glossary: [] });
   await useProject.getState().addFiles(files);
   if (useProject.getState().tracks.length >= 2) await useProject.getState().alignAll();
   useProject.setState({ past: [], future: [] });

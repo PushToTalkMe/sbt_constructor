@@ -22,6 +22,20 @@ export interface RunInput {
   anchors: Readonly<Record<string, readonly Anchor[]>>;
   /** Track id → cue id → how the user resolved its pairing. */
   resolutions: Readonly<Record<string, Readonly<Record<number, Resolution>>>>;
+  /**
+   * Seconds added to every time of the result (the subtitles are early or late on the user's video).
+   * The files stay as loaded; every track is moved by the same amount, so the alignment itself does not change.
+   */
+  shift?: number;
+}
+
+/** Cues moved by `seconds`; nothing goes before the start of the film. */
+export function shiftCues(cues: readonly Cue[], seconds: number): Cue[] {
+  if (!seconds) return cues as Cue[];
+  return cues.map((c) => {
+    const start = Math.max(0, Math.round((c.start + seconds) * 1000) / 1000);
+    return { ...c, start, end: Math.max(start + 0.1, Math.round((c.end + seconds) * 1000) / 1000) };
+  });
 }
 
 export interface TrackRun {
@@ -73,10 +87,11 @@ function inherit(trackId: string, cues: readonly Cue[], reference: readonly Cue[
 }
 
 export function runAlignment(input: RunInput): RunOutput {
+  const shift = input.shift ?? 0;
   const refRemoved = new Set(input.removed[input.reference.id] ?? []);
-  const reference = input.reference.cues.filter((c) => !refRemoved.has(c.id));
+  const reference = shiftCues(input.reference.cues.filter((c) => !refRemoved.has(c.id)), shift);
   const targets = input.targets.slice(0, MAX_TRACKS - 1);
-  const cuesOf = (track: Track) => { const removed = new Set(input.removed[track.id] ?? []); return track.cues.filter((c) => !removed.has(c.id)); };
+  const cuesOf = (track: Track) => { const removed = new Set(input.removed[track.id] ?? []); return shiftCues(track.cues.filter((c) => !removed.has(c.id)), shift); };
   const sourceOf = (track: Track) => {
     const from = track.origin?.from;
     if (from === input.reference.id) return 'reference' as const;
