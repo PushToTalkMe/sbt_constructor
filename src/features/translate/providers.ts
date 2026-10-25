@@ -86,6 +86,66 @@ export async function listModels(s: LlmSettings, signal?: AbortSignal): Promise<
 /** Local models can be slow; one request may take minutes on a weak machine. */
 const REQUEST_TIMEOUT = 5 * 60_000;
 
+/** Server + model → how its thinking is switched off: false, a level ("low" for gpt-oss), or nothing to switch. */
+const thinkingCache = new Map<string, false | 'low' | null>();
+
+/**
+ * New models (Qwen 3.5, Gemma 4, gpt-oss…) think before answering: for translation that only costs time, so it is
+ * switched off. Only for models that say they can think (`/api/show` → capabilities), so older ones get no unknown field.
+ */
+async function thinkOff(s: LlmSettings, signal?: AbortSignal): Promise<false | 'low' | null> {
+  const key = `${base(s.url)}|${s.model}`;
+  if (thinkingCache.has(key)) return thinkingCache.get(key)!;
+  let value: false | 'low' | null = null;
+  try {
+    const res = await httpFetch(`${base(s.url)}/api/show`, { method: 'POST', headers: headers(s), body: JSON.stringify({ model: s.model }), signal });
+    if (res.ok) {
+      const data = (await res.json()) as { capabilities?: string[] };
+      if (data.capabilities?.includes('thinking')) value = /gpt-oss/i.test(s.model) ? 'low' : false;
+    }
+  } catch {
+    // An older server without /api/show: send nothing extra.
+  }
+  thinkingCache.set(key, value);
+  return value;
+}
+
+/** Progress of a model download: share of bytes (null while Ollama only says what it does) and its status line. */
+export type PullProgress = (share: number | null, status: string) => void;
+
+/**
+ * Downloads a model into Ollama (`/api/pull`), reporting progress as it goes. Several GB: no time limit,
+ * stopped only by the signal.
+ */
+export async function pullModel(url: string, model: string, onProgress: PullProgress, signal?: AbortSignal): Promise<void> {
+  const res = await httpFetch(`${base(url)}/api/pull`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model, stream: true }), signal,
+  });
+  if (!res.ok || !res.body) throw new Error(await responseError(res));
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const parts = new Map<string, { total: number; done: number }>();
+  let buffer = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let nl: number;
+    while ((nl = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, nl).trim();
+      buffer = buffer.slice(nl + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line) as { status?: string; digest?: string; total?: number; completed?: number; error?: string };
+      if (msg.error) throw new Error(msg.error);
+      if (msg.digest && msg.total) parts.set(msg.digest, { total: msg.total, done: msg.completed ?? 0 });
+      const all = [...parts.values()];
+      const total = all.reduce((n, p) => n + p.total, 0);
+      onProgress(total ? all.reduce((n, p) => n + p.done, 0) / total : null, msg.status ?? '');
+      if (msg.status === 'success') return;
+    }
+  }
+}
+
 /**
  * One chat request; returns the answer text. `json` asks Ollama for a JSON answer (other servers differ in how they
  * support it, so there the prompt alone asks for JSON).
@@ -94,10 +154,14 @@ export async function chat(s: LlmSettings, messages: ChatMessage[], signal?: Abo
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
   if (s.kind === 'ollama') {
+    const think = await thinkOff(s, combined);
     const res = await httpFetch(`${base(s.url)}/api/chat`, {
       method: 'POST',
       headers: headers(s),
-      body: JSON.stringify({ model: s.model, messages, stream: false, ...(json ? { format: 'json' } : {}), options: { temperature: 0.2, num_ctx: 8192 } }),
+      body: JSON.stringify({
+        model: s.model, messages, stream: false, ...(json ? { format: 'json' } : {}), ...(think !== null ? { think } : {}),
+        options: { temperature: 0.2, num_ctx: 8192 },
+      }),
       signal: combined,
     });
     if (!res.ok) throw new Error(await responseError(res));

@@ -28,3 +28,7 @@ tauri-plugin-http = "2"
 # Native "Save as" / "Choose folder" dialogs and writing the chosen files.
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
+
+# Graphics memory and installed RAM for the model advice on the "Перевод" screen (already used by Tauri itself).
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dxgi", "Win32_System_SystemInformation"] }

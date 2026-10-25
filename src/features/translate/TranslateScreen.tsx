@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { HoverCard } from '@features/hoverTranslate/HoverCard';
+import { AdvisorCard } from './AdvisorCard';
 import { GlossaryCard } from './GlossaryCard';
 import { JobCard } from './JobIndicator';
 import { MissingCard } from './MissingCard';
@@ -16,7 +17,7 @@ export function TranslateScreen() {
   return (
     <div className={s.screen}>
       <div className={s.layout}>
-        <div className={s.column}><ModelCard /><HoverCard /></div>
+        <div className={s.column}><ModelCard /><AdvisorCard /><HoverCard /></div>
         <div className={s.column}>
           <JobCard />
           <MissingCard />
