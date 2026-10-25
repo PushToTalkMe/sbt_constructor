@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { advise, GUIDE, MODELS } from '../src/core/hardware/advice';
+import { advise, GUIDE, memoryNeed, MODELS, placementFor } from '../src/core/hardware/advice';
 import { cleanGpuName, lookupGpu } from '../src/core/hardware/gpus';
 
 describe('graphics cards by name', () => {
@@ -61,6 +61,16 @@ describe('which model fits', () => {
     expect(advise(0, 8).more).toEqual([]);
     expect(advise(0, 16).more.map((c) => c.model)).toEqual(['qwen3.5:4b']);
     expect(advise(0, 32).more).toEqual([{ model: 'qwen3.5:35b', role: 'cpu', placement: 'cpu', speed: 'slow' }]);
+  });
+
+  it('counts in the memory for the whole film as context', () => {
+    const qwen9 = MODELS.find((m) => m.id === 'qwen3.5:9b')!;
+    // An ordinary context: all in an 8 GB card; the film's 32K tokens: a little spills over.
+    expect(placementFor(qwen9, 8, 32)).toBe('gpu');
+    expect(placementFor(qwen9, 8, 32, 32_768 - 8192)).toBe('split');
+    expect(memoryNeed(qwen9, 24_576)).toBeGreaterThan(memoryNeed(qwen9) + 0.5);
+    // On 12 GB the film fits next to gemma4:12b.
+    expect(advise(12, 32, 24_576).best).toMatchObject({ model: 'gemma4:12b', placement: 'gpu' });
   });
 
   it('lists models from the most exact one', () => {

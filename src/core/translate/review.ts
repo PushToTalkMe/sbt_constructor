@@ -3,7 +3,7 @@
  * for context). For each language other than the reference the model says whether the line means the same as the
  * reference line here — and when it does not (or the line is missing), gives the corrected line.
  */
-import { englishName, fromModelText, toModelText, type ChatMessage } from './prompt';
+import { englishName, fromModelText, stablePart, toModelText, type ChatMessage } from './prompt';
 
 /** Text of a language in the second half of a cut row whose line is still on screen from the first half. */
 export const CONTINUES = '↑';
@@ -33,7 +33,13 @@ export interface ReviewInput {
   rows: readonly ReviewRow[];
   /** Rows just before, for context (same shape, not checked). */
   context: readonly ReviewRow[];
+  /** Rows right after, for context. */
+  after?: readonly ReviewRow[];
   glossary: ReadonlyArray<readonly [string, string]>;
+  /** Notes about the film (characters, who says "ты"/"вы" to whom…). */
+  notes?: string;
+  /** The whole film in the reference language (filmText), when it is the context. */
+  film?: string;
   /** Language for the short reasons. */
   explainIn: string;
   /** Longest line (characters) per checked language and the number of lines a subtitle may have. */
@@ -66,27 +72,30 @@ export function buildReviewMessages(p: ReviewInput): ChatMessage[] {
       'A line that means the same but does not fit is also wrong: give a shorter fix with the same meaning.',
     );
   }
-  if (p.rows.some((r) => r.texts && Object.values(r.texts).includes(CONTINUES))) {
-    rules.push(`"${CONTINUES}" means that language's line from the row above is still on screen: answer "ok" for it.`);
-  }
-  if (p.rows.some((r) => shortenMark(r))) {
-    rules.push(
-      `A row marked {shorten ${p.reference} ≤ 38} has a line too long to read in the time it is shown: give a "fix" for that language`
-      + ` of at most that many characters — the same meaning in fewer words (drop fillers, repetitions, names the viewer already knows).`
-      + ` This also applies to ${p.reference} when it is marked.`,
-      `Where ${p.reference} has no line ("—" or "${CONTINUES}"), only shorten the marked lines and answer "ok" for the rest.`,
-    );
-  }
-  if (p.glossary.length) rules.push('Write these names exactly like this:', ...p.glossary.map(([a, b]) => `  ${a} → ${b}`));
+  // Always the same rules, so the beginning of every request of a check is identical (the server keeps it processed).
+  rules.push(
+    `"${CONTINUES}" means that language's line from the row above is still on screen: answer "ok" for it.`,
+    `A row marked {shorten ${p.reference} ≤ 38} has a line too long to read in the time it is shown: give a "fix" for that language`
+    + ` of at most that many characters — the same meaning in fewer words (drop fillers, repetitions, names the viewer already knows).`
+    + ` This also applies to ${p.reference} when it is marked.`,
+    `Where ${p.reference} has no line ("—" or "${CONTINUES}"), only shorten the marked lines and answer "ok" for the rest.`,
+    'Use the context to check who speaks (male or female forms) and who is addressed how formally.',
+  );
   const user: string[] = [];
+  if (p.glossary.length) user.push('Write these names exactly like this:', ...p.glossary.map(([a, b]) => `  ${a} → ${b}`), '');
   if (p.context.length) {
     user.push('Earlier rows, for context only:');
     for (const r of p.context) user.push(line(r.texts, all));
     user.push('');
   }
+  if (p.after?.length) {
+    user.push('Rows right after, for context only:');
+    for (const r of p.after) user.push(line(r.texts, all));
+    user.push('');
+  }
   user.push('Rows to check:');
   p.rows.forEach((r, i) => user.push(`[${i + 1}]${shortenMark(r)} ${line(r.texts, all)}`));
-  return [{ role: 'system', content: rules.join('\n') }, { role: 'user', content: user.join('\n') }];
+  return [{ role: 'system', content: stablePart(p.film, rules, p.notes) }, { role: 'user', content: user.join('\n') }];
 }
 
 /** The JSON object in a model answer (models like to wrap it in prose or code fences). */

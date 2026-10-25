@@ -26,7 +26,7 @@ export async function loadDevFiles(): Promise<void> {
   }
   const st = useProject.getState();
   st.tracks.forEach((tr) => st.removeTrack(tr.id));
-  useProject.setState({ edits: {}, machine: {}, notes: {}, timing: {}, timeShift: 0, glossary: [] });
+  useProject.setState({ edits: {}, machine: {}, notes: {}, timing: {}, timeShift: 0, glossary: [], filmNotes: '' });
   await useProject.getState().addFiles(files);
   if (useProject.getState().tracks.length >= 2) await useProject.getState().alignAll();
   useProject.setState({ past: [], future: [] });

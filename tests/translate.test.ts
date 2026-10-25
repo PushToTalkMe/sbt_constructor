@@ -6,7 +6,8 @@ import { buildReviewMessages, CONTINUES, parseReview } from '../src/core/transla
 import { translateTasks, type ChatFn } from '../src/core/translate/batch';
 import { glossaryPairs, hasTerm } from '../src/core/translate/glossary';
 import { extractNames, matchNames } from '../src/core/translate/names';
-import { buildMessages, fromModelText, parseNumbered, toModelText } from '../src/core/translate/prompt';
+import { buildMessages, buildNotesMessages, estimateTokens, filmText, fromModelText, notesFromAnswer, parseNumbered, toModelText } from '../src/core/translate/prompt';
+import { filmContextSize } from '../src/features/translate/providers';
 import { FA_FILE, hasFilm, loadTrack, RU_FILE } from './helpers';
 import { makeTextOfPlain } from './qa-helpers';
 
@@ -16,11 +17,44 @@ describe('prompt', () => {
     const texts = ['- Привет, Энди!\n- Привет.', 'Пока.'];
     const [system, user] = buildMessages({ from: 'ru', to: 'fa', texts, context: [{ source: 'Где она?' }], glossary: glossaryPairs(glossary, 'ru', 'fa', texts) });
     expect(system.content).toContain('from Russian into Persian');
-    expect(system.content).toContain('Энди → اندی');
-    expect(system.content).not.toContain('Бен');
+    expect(user.content).toContain('Энди → اندی');
+    expect(user.content).not.toContain('Бен');
     expect(user.content).toContain('[1] - Привет, Энди! <br> - Привет.');
     expect(user.content).toContain('[2] Пока.');
     expect(user.content).toContain('Где она?');
+  });
+
+  it('shows the lines around, the notes and the whole film — the unchanging part first', () => {
+    const film = filmText(['Привет, Энди!', '<i>Пошли.</i>\nДа.', 'Пока.']);
+    expect(film).toBe('Привет, Энди!\n<i>Пошли.</i> <br> Да.\nПока.');
+    const notes = 'Энди — женщина. Бен — мужчина; с Энди на «ты».';
+    const a = buildMessages({ from: 'ru', to: 'en', texts: ['Пошли.'], context: [{ source: 'Привет, Энди!', target: 'Hi, Andie!' }], after: ['Пока.'], glossary: [['Энди', 'Andie']], notes, film });
+    const b = buildMessages({ from: 'ru', to: 'en', texts: ['Пока.'], context: [], glossary: [], notes, film });
+    // The system part does not depend on the batch: the server can keep it processed between requests.
+    expect(a[0].content).toBe(b[0].content);
+    expect(a[0].content.indexOf(film)).toBeLessThan(a[0].content.indexOf('You translate film subtitles'));
+    expect(a[0].content).toContain(notes);
+    expect(a[1].content).toContain('Привет, Энди!  =>  Hi, Andie!');
+    expect(a[1].content).toContain('Subtitles right after, for context only (do not translate them):\nПока.');
+    // The lines to translate come last, so nothing after them looks like one more line to translate.
+    expect(a[1].content.trim().endsWith('[1] Пошли.')).toBe(true);
+  });
+
+  it('writes the film notes part by part, keeping what it has', () => {
+    const [system, user] = buildNotesMessages({ lang: 'ru', notes: 'Энди — женщина.', lines: ['Бен, ты где?', 'Я пошёл.'], from: 220, total: 2207, inLang: 'ru' });
+    expect(system.content).toContain('in Russian');
+    expect(system.content).toContain('male or female');
+    expect(user.content).toContain('Notes so far:\nЭнди — женщина.');
+    expect(user.content).toContain('Subtitles 221–222 of 2207:\nБен, ты где?\nЯ пошёл.');
+    expect(notesFromAnswer('<think>hmm</think>\n```\n- Бен — мужчина\n```')).toBe('- Бен — мужчина');
+  });
+
+  it('estimates tokens on the high side for every script', () => {
+    expect(estimateTokens('Hello there, how are you?')).toBeGreaterThanOrEqual(6);
+    expect(estimateTokens('Привет, как дела?')).toBeGreaterThanOrEqual(6);
+    expect(estimateTokens('你好，你怎么样？')).toBeGreaterThanOrEqual(8);
+    expect(filmContextSize(18_000)).toBe(32_768);
+    expect(filmContextSize(0)).toBe(8192);
   });
 
   it('drops formatting the model does not need', () => {
@@ -81,6 +115,21 @@ describe('batches', () => {
     expect((await translateTasks(tasks.slice(0, 1), never.chat, { from: 'en', to: 'ru', glossary: [] })).failed).toEqual(['k0']);
   });
 
+  it('shows the lines before the first and after the last line of a batch', async () => {
+    const seen: string[] = [];
+    const chat: ChatFn = async (messages) => {
+      seen.push(messages[1].content);
+      return [...messages[1].content.matchAll(/^\[(\d+)\] (.*)$/gm)].map(([, n, text]) => `[${n}] T(${text})`).join('\n');
+    };
+    const around = tasks.slice(0, 4).map((task, i) => ({ ...task, context: [{ source: `before ${i}` }], after: [`after ${i}`] }));
+    await translateTasks(around, chat, { from: 'en', to: 'ru', glossary: [], batchSize: 2, notes: 'N', film: 'F' });
+    expect(seen[0]).toContain('before 0');
+    expect(seen[0]).toContain('after 1');
+    expect(seen[0]).not.toContain('after 0');
+    expect(seen[1]).toContain('before 2');
+    expect(seen[1]).toContain('after 3');
+  });
+
   it('stops when cancelled', async () => {
     const controller = new AbortController();
     const { chat } = fakeChat(() => false);
@@ -98,10 +147,20 @@ describe('meaning review', () => {
     const [system, user] = buildReviewMessages({ reference: 'ru', langs: ['fa', 'en'], rows, context: [], glossary: [['Энди', 'اندی']], explainIn: 'ru', limits: { line: { fa: 42, en: 40 }, lines: 2 } });
     expect(system.content).toContain('The reference is Russian (ru)');
     expect(system.content).toContain('at most 2 lines of at most this many characters (fa: 42, en: 40)');
+    expect(user.content).toContain('Энди → اندی');
     expect(system.content).toContain('in Russian saying what was wrong');
-    expect(system.content).toContain('Энди → اندی');
     expect(user.content).toContain('[1] ru: Привет, Энди! | fa: خداحافظ | en: Hi, Andie!');
     expect(user.content).toContain('[2] ru: Пока. | fa: — | en: Bye.');
+  });
+
+  it('checks with the rows around, the notes and the film, the unchanging part first', () => {
+    const base = { reference: 'ru', langs: ['fa'], context: [rows[0]], glossary: [], explainIn: 'ru', notes: 'Энди — женщина.', film: 'Привет, Энди!\nПока.' };
+    const [a, userA] = buildReviewMessages({ ...base, rows: [rows[1]], after: [rows[0]] });
+    const [b] = buildReviewMessages({ ...base, rows: [{ ...rows[1], shorten: { fa: 10 } }], glossary: [['Энди', 'اندی']] });
+    expect(a.content).toBe(b.content);
+    expect(a.content.startsWith('The whole film')).toBe(true);
+    expect(a.content).toContain('Энди — женщина.');
+    expect(userA.content).toContain('Rows right after, for context only:\nru: Привет, Энди! | fa: خداحافظ');
   });
 
   it('reads corrections from a wrapped answer and ignores lines that are fine', () => {

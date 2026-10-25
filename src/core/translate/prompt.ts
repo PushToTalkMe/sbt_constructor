@@ -22,8 +22,44 @@ export interface PromptInput {
   from: string;
   to: string;
   texts: readonly string[];
+  /** Subtitles just before the lines to translate. */
   context: readonly ContextLine[];
+  /** Subtitles right after them (source only). */
+  after?: readonly string[];
   glossary: ReadonlyArray<readonly [string, string]>;
+  /** Notes about the film for the translator: who is who, their sex, who says "ты"/"вы" to whom, terms. */
+  notes?: string;
+  /** All subtitles of the film in the source language, one per line (filmText) — when the whole film is the context. */
+  film?: string;
+}
+
+/**
+ * Rough number of tokens a model reads in this text. Latin script is about four characters per token,
+ * Cyrillic, Arabic and others fewer, Chinese/Japanese/Korean about one character each — erring on the high side.
+ */
+export function estimateTokens(text: string): number {
+  let cjk = 0, latin = 0, other = 0;
+  for (const ch of text) {
+    if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(ch)) cjk++;
+    else if (ch.charCodeAt(0) < 0x250) latin++;
+    else other++;
+  }
+  return Math.ceil(cjk * 1.1 + latin / 3.5 + other / 2.3);
+}
+
+/** The film's subtitles as one block for the model: one subtitle per line, in order. */
+export const filmText = (texts: readonly string[]) => texts.map(toModelText).filter(Boolean).join('\n');
+
+/**
+ * The part of a request that stays the same for a whole job: the film (when it is the context), the instructions
+ * and the notes. Put first, so the server can keep it processed between requests instead of reading it again.
+ */
+export function stablePart(film: string | undefined, rules: readonly string[], notes: string | undefined): string {
+  const parts: string[] = [];
+  if (film) parts.push('The whole film\'s subtitles, in order, for context only (never translate or repeat them):', film, '', '---', '');
+  parts.push(...rules);
+  if (notes?.trim()) parts.push('', 'Notes about the film (characters, who is male or female, who speaks to whom informally or formally, terms):', notes.trim());
+  return parts.join('\n');
 }
 
 /** Language name in English — models follow English instructions best. */
@@ -56,18 +92,49 @@ export function buildMessages(p: PromptInput): ChatMessage[] {
     '- Keep <i> and </i> around the same words.',
     '- A "-" at the start of a line or after <br> marks a new speaker: keep it.',
     `- Write natural spoken ${to}, short enough to read quickly on screen.`,
+    `- Use the context to get right who speaks (male or female forms), who is addressed and how formally.`,
   ];
-  if (p.glossary.length) rules.push('- Write these names and terms exactly like this:', ...p.glossary.map(([a, b]) => `  ${a} → ${b}`));
+  // What changes from request to request comes after the stable part.
   const user: string[] = [];
+  if (p.glossary.length) user.push('Write these names and terms exactly like this:', ...p.glossary.map(([a, b]) => `  ${a} → ${b}`), '');
   if (p.context.length) {
-    user.push('Previous subtitles, for context only (do not translate them):');
+    user.push('Subtitles just before, for context only (do not translate them):');
     for (const c of p.context) user.push(c.target ? `${toModelText(c.source)}  =>  ${toModelText(c.target)}` : toModelText(c.source));
     user.push('');
   }
+  if (p.after?.length) {
+    user.push('Subtitles right after, for context only (do not translate them):', ...p.after.map(toModelText), '');
+  }
   user.push(`Translate into ${to}:`);
   p.texts.forEach((t, i) => user.push(`[${i + 1}] ${toModelText(t)}`));
+  return [{ role: 'system', content: stablePart(p.film, rules, p.notes) }, { role: 'user', content: user.join('\n') }];
+}
+
+/**
+ * Notes about the film, written by the model while it reads the film part by part: each request gives the notes so
+ * far and the next part, and gets back the whole updated notes — so any part fits into an ordinary context.
+ */
+export function buildNotesMessages(p: { lang: string; notes: string; lines: readonly string[]; from: number; total: number; inLang: string }): ChatMessage[] {
+  const rules = [
+    `You prepare short notes for the translators of a film's subtitles (the subtitles are in ${englishName(p.lang)}).`,
+    'You read the film part by part. Update the notes with what this part shows:',
+    '- Characters: name — male or female — who they are; who speaks to whom informally or formally.',
+    '- Where and when the story happens; the situation in a sentence or two.',
+    '- Recurring terms, names of places, companies, magazines, nicknames, catchphrases.',
+    '- Tone: slang, jokes, swearing, how formal the speech is.',
+    `Write the notes in ${englishName(p.inLang)}, as short lists, under 300 words in total. Keep what is still true, fix what this part shows to be wrong.`,
+    'Answer with the full updated notes only.',
+  ];
+  const user = [
+    'Notes so far:', p.notes.trim() || '(none yet)', '',
+    `Subtitles ${p.from + 1}–${p.from + p.lines.length} of ${p.total}:`, ...p.lines.map(toModelText),
+  ];
   return [{ role: 'system', content: rules.join('\n') }, { role: 'user', content: user.join('\n') }];
 }
+
+/** The notes from a model answer: reasoning and code fences dropped. */
+export const notesFromAnswer = (answer: string) =>
+  answer.replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/^```\w*\s*$/gm, '').trim();
 
 /** Asks how names should be written in another language. */
 export function buildNamesMessages(from: string, to: string, names: readonly string[]): ChatMessage[] {

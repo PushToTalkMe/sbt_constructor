@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { HoverCard } from '@features/hoverTranslate/HoverCard';
 import { AdvisorCard } from './AdvisorCard';
+import { FilmNotesCard } from './FilmNotesCard';
 import { GlossaryCard } from './GlossaryCard';
 import { JobCard } from './JobIndicator';
 import { MissingCard } from './MissingCard';
@@ -22,6 +23,7 @@ export function TranslateScreen() {
           <JobCard />
           <MissingCard />
           <NewTrackCard lang={newLang} onLang={setNewLang} />
+          <FilmNotesCard />
           <GlossaryCard extraLang={newLang || undefined} />
         </div>
       </div>

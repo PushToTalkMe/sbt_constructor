@@ -23,6 +23,16 @@ export const PROVIDERS: ProviderInfo[] = [
   { kind: 'openai', name: 'OpenAI-compatible', defaultUrl: 'http://localhost:8000' },
 ];
 
+/** How much of the film the model sees: a few lines, a window around the lines, or the whole film. */
+export type ContextMode = 'short' | 'wide' | 'film';
+
+/** Subtitles shown before and after the lines being translated (the whole-film mode adds the film itself). */
+export const CONTEXT_WINDOW: Readonly<Record<ContextMode, { before: number; after: number }>> = {
+  short: { before: 3, after: 0 },
+  wide: { before: 30, after: 5 },
+  film: { before: 30, after: 5 },
+};
+
 export interface LlmSettings {
   kind: ProviderKind;
   url: string;
@@ -31,11 +41,24 @@ export interface LlmSettings {
   apiKey: string;
   /** Subtitles per request: bigger is faster, smaller suits small models. */
   batchSize: number;
+  context: ContextMode;
 }
 
 const KEY = 'subconstructor.llm';
 /** Out of the box the built-in translator: it needs no server. */
-const DEFAULTS: LlmSettings = { kind: 'builtin', url: '', model: '', apiKey: '', batchSize: 20 };
+const DEFAULTS: LlmSettings = { kind: 'builtin', url: '', model: '', apiKey: '', batchSize: 20, context: 'wide' };
+
+/** The usual context: rules, notes, 30 lines around and a batch fit well within it. */
+export const BASE_CONTEXT = 8192;
+/** Context for a job that gives the model the whole film: the film plus room for everything else, in 8K steps. */
+export const filmContextSize = (filmTokens: number) => Math.min(262_144, Math.ceil((filmTokens + 7000) / 8192) * 8192);
+
+/**
+ * Context size the model is loaded with. One size for every request of a job (and for anything asked meanwhile),
+ * because Ollama reloads the model — and forgets the film it has already read — when the size changes.
+ */
+let contextSize = BASE_CONTEXT;
+export const setContextSize = (n: number | null) => { contextSize = Math.max(BASE_CONTEXT, n ?? BASE_CONTEXT); };
 
 function load(): LlmSettings {
   try {
@@ -57,8 +80,8 @@ export const useLlm = create<LlmState>((set, get) => ({
   ...load(),
   update(patch) {
     set(patch);
-    const { kind, url, model, apiKey, batchSize } = get();
-    try { localStorage.setItem(KEY, JSON.stringify({ kind, url, model, apiKey, batchSize })); } catch { /* ignore */ }
+    const { kind, url, model, apiKey, batchSize, context } = get();
+    try { localStorage.setItem(KEY, JSON.stringify({ kind, url, model, apiKey, batchSize, context })); } catch { /* ignore */ }
   },
 }));
 
@@ -160,7 +183,7 @@ export async function chat(s: LlmSettings, messages: ChatMessage[], signal?: Abo
       headers: headers(s),
       body: JSON.stringify({
         model: s.model, messages, stream: false, ...(json ? { format: 'json' } : {}), ...(think !== null ? { think } : {}),
-        options: { temperature: 0.2, num_ctx: 8192 },
+        options: { temperature: 0.2, num_ctx: contextSize },
       }),
       signal: combined,
     });

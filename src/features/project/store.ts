@@ -48,6 +48,8 @@ export interface ProjectData {
   /** Seconds every subtitle is moved by (checked on the user's video); the files stay as loaded. */
   timeShift: number;
   glossary: GlossaryEntry[];
+  /** Notes about the film for the model: characters, their sex, who says "ты"/"вы" to whom, setting, terms. */
+  filmNotes: string;
   qa: QaSettings;
   look: MergedLook;
   /** Track ids from top to bottom in merged output. */
@@ -137,6 +139,7 @@ interface ProjectState extends ProjectData {
   fixEverything(what: FixEverything): Promise<FixReport>;
   addTranslatedTrack(track: Track): Promise<void>;
   setGlossary(glossary: GlossaryEntry[]): void;
+  setFilmNotes(notes: string): void;
   setQa(patch: Partial<QaSettings>): void;
   /** Saves the current state as one undo step. */
   remember(label: MessageKey): void;
@@ -170,6 +173,7 @@ const EMPTY: ProjectData = {
   timing: {},
   timeShift: 0,
   glossary: [],
+  filmNotes: '',
   qa: DEFAULT_QA,
   look: 'stack',
   order: [],
@@ -586,6 +590,7 @@ export const useProject = create<ProjectState>((set, get) => {
     },
 
     setGlossary: (glossary) => set({ glossary }),
+    setFilmNotes: (filmNotes) => set({ filmNotes }),
     setQa: (patch) => set((s) => ({ qa: { ...s.qa, ...patch } })),
     select: (key) => set({ selectedKey: key }),
     setTab: (tab) => set({ tab }),
@@ -610,7 +615,7 @@ useProject.subscribe((s) => {
   saveTimer = setTimeout(() => {
     const data: ProjectData = {
       tracks: s.tracks, referenceId: s.referenceId, removed: s.removed, anchors: s.anchors, resolutions: s.resolutions,
-      edits: s.edits, machine: s.machine, notes: s.notes, timing: s.timing, timeShift: s.timeShift, glossary: s.glossary, qa: s.qa,
+      edits: s.edits, machine: s.machine, notes: s.notes, timing: s.timing, timeShift: s.timeShift, glossary: s.glossary, filmNotes: s.filmNotes, qa: s.qa,
       look: s.look, order: s.order, exportEncoding: s.exportEncoding, exportFiles: s.exportFiles, rtlMarks: s.rtlMarks, baseName: s.baseName,
     };
     try { localStorage.setItem(STORE_KEY, JSON.stringify(data)); } catch { /* quota exceeded or storage disabled */ }

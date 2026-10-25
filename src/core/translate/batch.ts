@@ -15,6 +15,8 @@ export interface TranslateTask {
   text: string;
   /** Subtitles just before this one. */
   context: ContextLine[];
+  /** Subtitles right after it (source text). */
+  after?: string[];
 }
 
 export interface TranslatedLine {
@@ -26,6 +28,10 @@ export interface BatchOptions {
   from: string;
   to: string;
   glossary: readonly GlossaryEntry[];
+  /** Notes about the film (characters, who says "ты"/"вы" to whom…), added to every request. */
+  notes?: string;
+  /** The whole film in the source language (filmText), when it is the context. */
+  film?: string;
   batchSize?: number;
   maxLine?: number;
   signal?: AbortSignal;
@@ -50,7 +56,10 @@ export async function translateTasks(tasks: readonly TranslateTask[], chat: Chat
     const texts = batch.map((t) => t.text);
     // Earlier lines translated in this run are shown with their translation, so names and tone stay consistent.
     const context = batch[0].context.map((c) => (c.target || !c.key || !done.has(c.key) ? c : { ...c, target: done.get(c.key) }));
-    const messages = buildMessages({ from: o.from, to: o.to, texts, context, glossary: glossaryPairs(o.glossary, o.from, o.to, texts) });
+    const messages = buildMessages({
+      from: o.from, to: o.to, texts, context, after: batch[batch.length - 1].after,
+      glossary: glossaryPairs(o.glossary, o.from, o.to, texts), notes: o.notes, film: o.film,
+    });
     return parseNumbered(await chat(messages, o.signal), batch.length);
   };
 

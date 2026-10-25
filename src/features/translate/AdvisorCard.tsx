@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { create } from 'zustand';
-import { advise, GUIDE, modelSpec, unifiedBudget, type Choice, type ModelId } from '@core/hardware/advice';
+import { advise, GUIDE, modelSpec, placementFor, unifiedBudget, type Choice, type ModelId } from '@core/hardware/advice';
 import { useProject } from '@features/project/store';
 import { detectDevice, type DeviceGpu, type DeviceInfo } from '@platform/hardware';
 import { useI18n, useT } from '@shared/i18n';
 import { Button, Icon, uiClass } from '@shared/ui';
-import { listModels, PROVIDERS, pullModel, useLlm } from './providers';
+import { filmContext } from './jobs';
+import { BASE_CONTEXT, listModels, PROVIDERS, pullModel, useLlm } from './providers';
 import s from './TranslateScreen.module.css';
 
 const OLLAMA_URL = PROVIDERS.find((p) => p.kind === 'ollama')!.defaultUrl;
@@ -64,7 +65,7 @@ export function AdvisorCard() {
   // Is Ollama running here, and which models does it have?
   const refreshInstalled = useCallback(() => {
     setInstalled('checking');
-    listModels({ kind: 'ollama', url: ollamaUrl, model: '', apiKey: '', batchSize: 20 }, AbortSignal.timeout(2500))
+    listModels({ kind: 'ollama', url: ollamaUrl, model: '', apiKey: '', batchSize: 20, context: 'wide' }, AbortSignal.timeout(2500))
       .then(setInstalled, () => setInstalled(null));
   }, [ollamaUrl]);
   useEffect(() => { refreshInstalled(); }, [refreshInstalled]);
@@ -72,7 +73,14 @@ export function AdvisorCard() {
   const detected = device ? graphicsBudget(device) : null;
   const vram = vramPick ?? detected?.vram ?? 0;
   const ram = ramPick ?? device?.ramGb ?? 16;
-  const advice = advise(vram, ram);
+  // The whole film as context needs more memory: the picks count it in.
+  const run = useProject((st) => st.run);
+  const filmNotes = useProject((st) => st.filmNotes);
+  const film = useMemo(() => (llm.context === 'film' && llm.kind !== 'builtin' && run ? filmContext() : null), [llm.context, llm.kind, run, filmNotes]);
+  const extra = film?.size ? film.size - BASE_CONTEXT : 0;
+  const advice = advise(vram, ram, extra);
+  const current = llm.kind === 'ollama' ? modelSpec(llm.model) : undefined;
+  const currentPlace = current ? placementFor(current, vram, ram, extra) : null;
   const gb = (n: number) => t('advisor.gb', { n: n.toLocaleString(lang, { maximumFractionDigits: 1 }) });
   const remote = llm.kind !== 'builtin' && llm.url.trim() && !isLocal(llm.url);
   const list = Array.isArray(installed) ? installed : [];
@@ -190,6 +198,13 @@ export function AdvisorCard() {
         </label>
       </div>
       {detected && detected.vram === null && vramPick === null && <p className={s.note}><Icon name="alert" size={14} />{t('advisor.pickVram')}</p>}
+      {extra > 0 && film && <p className={s.note}><Icon name="layers" size={14} />{t('advisor.filmContext', { n: Math.round(film.tokens / 1000).toLocaleString(lang) })}</p>}
+      {current && (
+        <p className={currentPlace === 'gpu' ? s.ok : s.note}>
+          <Icon name={currentPlace === 'gpu' ? 'checkCircle' : 'alert'} size={14} />
+          {t('advisor.current', { model: current.id, place: t(currentPlace ? `advisor.place.${currentPlace}` : 'advisor.place.none') })}
+        </p>
+      )}
 
       <span className={uiClass.label}>{t('advisor.best')}</span>
       {pick(advice.best, true)}

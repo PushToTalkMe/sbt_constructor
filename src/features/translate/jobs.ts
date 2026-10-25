@@ -13,13 +13,13 @@ import { plainText, readingLength } from '@core/text/layout';
 import { toPersianLetters } from '@core/text/letters';
 import { translateTasks, type BatchResult, type TranslatedLine, type TranslateTask } from '@core/translate/batch';
 import { glossaryPairs } from '@core/translate/glossary';
-import type { ContextLine } from '@core/translate/prompt';
+import { buildNotesMessages, estimateTokens, filmText, notesFromAnswer, type ContextLine } from '@core/translate/prompt';
 import { buildReviewMessages, CONTINUES, parseReview, type ReviewRow } from '@core/translate/review';
 import { translateTasksOffline } from '@features/offlineTranslator/engine';
 import { editKey, makeTextOf } from '@features/project/selectors';
 import { newId, useProject } from '@features/project/store';
 import { translate, useI18n, type MessageKey } from '@shared/i18n';
-import { chat, useLlm, usesModelServer } from './providers';
+import { chat, CONTEXT_WINDOW, filmContextSize, setContextSize, useLlm, usesModelServer } from './providers';
 
 interface JobState {
   running: boolean;
@@ -35,7 +35,21 @@ export const cancelJob = () => useJob.getState().controller?.abort();
 
 const t = (key: MessageKey, params?: Record<string, string | number>) => translate(useI18n.getState().lang, key, params);
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const CONTEXT_LINES = 3;
+/** Lines before and after the ones being translated, as chosen on the "Translate" screen. */
+const contextWindow = () => CONTEXT_WINDOW[useLlm.getState().context];
+/** The whole film goes into the requests only in that mode, and only to a model server. */
+const wholeFilm = () => { const llm = useLlm.getState(); return llm.kind !== 'builtin' && llm.context === 'film'; };
+/** The film notes, when there are any. */
+const filmNotes = () => useProject.getState().filmNotes.trim() || undefined;
+
+/**
+ * Gives the model enough context for these texts for the rest of the job (it is set back when the job ends):
+ * the film itself plus the notes and room for the requests.
+ */
+function reserveContext(film: string | undefined) {
+  if (!film) return;
+  setContextSize(filmContextSize(estimateTokens(film) + estimateTokens(filmNotes() ?? '')));
+}
 
 /** Model output tidied for the target language. */
 const tidy = (text: string, lang: string) => (lang === 'fa' ? toPersianLetters(text) : text);
@@ -72,6 +86,7 @@ async function runJob(
     else project.notify(t('translate.error', { error: errorText(error) }));
   } finally {
     useJob.setState({ running: false, controller: null });
+    setContextSize(null);
   }
   return true;
 }
@@ -81,6 +96,8 @@ interface RunOptions {
   to: string;
   maxLine: number;
   signal: AbortSignal;
+  /** The whole film in the source language (filmText) — sent only in the whole-film mode. */
+  film?: string;
   onBatch?: (lines: TranslatedLine[], done: number, total: number) => void;
 }
 
@@ -99,7 +116,17 @@ function runTasks(tasks: readonly TranslateTask[], o: RunOptions): Promise<Batch
         : { title, total, done: 0 }),
     });
   }
-  return translateTasks(tasks, (m, s) => chat(llm, m, s ?? o.signal), { ...o, glossary: useProject.getState().glossary, batchSize: llm.batchSize });
+  const film = wholeFilm() ? o.film : undefined;
+  reserveContext(film);
+  return translateTasks(tasks, (m, s) => chat(llm, m, s ?? o.signal), {
+    ...o, film, notes: filmNotes(), glossary: useProject.getState().glossary, batchSize: llm.batchSize,
+  });
+}
+
+/** All spoken lines of a track in film order, as one block for the model. */
+function filmOf(rows: readonly GridRow[], trackId: string, textOf: (r: GridRow, id: string) => string): string {
+  const at = filmPosition(rows);
+  return filmText(rows.map((r) => textOf(r, trackId)).filter((text, i) => spoken(text, at(rows[i].start))));
 }
 
 // ---------------------------------------------------------------- missing lines
@@ -143,13 +170,27 @@ export function planMissing(rows: readonly GridRow[], tracks: readonly Track[], 
   return out;
 }
 
+/** Spoken source lines just before a row, with their translation where there is one (the window's "before"). */
 function contextBefore(rows: readonly GridRow[], index: number, sourceId: string, trackId: string, textOf: (r: GridRow, id: string) => string): ContextLine[] {
   const out: ContextLine[] = [];
   const at = filmPosition(rows);
-  for (let i = index - 1; i >= 0 && out.length < CONTEXT_LINES; i--) {
+  const count = contextWindow().before;
+  for (let i = index - 1; i >= 0 && out.length < count; i--) {
     const source = textOf(rows[i], sourceId);
     if (!spoken(source, at(rows[i].start))) continue;
     out.unshift({ source, target: textOf(rows[i], trackId) || undefined, key: editKey(trackId, rows[i].key) });
+  }
+  return out;
+}
+
+/** Spoken source lines right after a row (the window's "after"): what comes next often decides the meaning. */
+function contextAfter(rows: readonly GridRow[], index: number, sourceId: string, textOf: (r: GridRow, id: string) => string): string[] {
+  const out: string[] = [];
+  const at = filmPosition(rows);
+  const count = contextWindow().after;
+  for (let i = index + 1; i < rows.length && out.length < count; i++) {
+    const source = textOf(rows[i], sourceId);
+    if (spoken(source, at(rows[i].start))) out.push(source);
   }
   return out;
 }
@@ -184,19 +225,24 @@ export function translateMissing(targetIds: ReadonlySet<string>, sourceOrder: re
   if (!cells.length) { s.showToast(t('translate.nothingMissing')); return Promise.resolve(false); }
   const lang = new Map(s.tracks.map((x) => [x.id, x.lang]));
   // One request group per language pair, rows in film order.
-  const groups = new Map<string, { from: string; to: string; tasks: TranslateTask[] }>();
+  const groups = new Map<string, { from: string; to: string; sourceId: string; tasks: TranslateTask[] }>();
   for (const c of cells) {
     const from = lang.get(c.sourceId)!, to = lang.get(c.trackId)!;
-    const g = groups.get(`${from}>${to}`) ?? { from, to, tasks: [] };
-    g.tasks.push({ key: editKey(c.trackId, c.row.key), text: textOf(c.row, c.sourceId), context: contextBefore(rows, c.index, c.sourceId, c.trackId, textOf) });
+    const g = groups.get(`${from}>${to}`) ?? { from, to, sourceId: c.sourceId, tasks: [] };
+    g.tasks.push({
+      key: editKey(c.trackId, c.row.key), text: textOf(c.row, c.sourceId),
+      context: contextBefore(rows, c.index, c.sourceId, c.trackId, textOf), after: contextAfter(rows, c.index, c.sourceId, textOf),
+    });
     groups.set(`${from}>${to}`, g);
   }
   return runJob(t('translate.job.missing'), cells.length, async (signal, progress) => {
     let done = 0, failed = 0;
     for (const g of groups.values()) {
       const apply = (lines: TranslatedLine[]) => useProject.getState().applyTranslations(lines.map((l) => ({ ...splitKey(l.key), text: tidy(l.text, g.to) })));
+      // The whole film in the source language: the reference when it is in that language.
+      const filmTrack = lang.get(s.referenceId ?? '') === g.from ? s.referenceId! : g.sourceId;
       const result = await runTasks(g.tasks, {
-        from: g.from, to: g.to, maxLine: limitsFor(g.to, s.qa).line, signal,
+        from: g.from, to: g.to, maxLine: limitsFor(g.to, s.qa).line, signal, film: wholeFilm() ? filmOf(rows, filmTrack, textOf) : undefined,
         onBatch: (lines, d) => { apply(lines); progress(done + d); },
       });
       done += g.tasks.length;
@@ -216,7 +262,11 @@ export function translateCell(row: GridRow, trackId: string): Promise<boolean> {
   if (!sourceId) { s.showToast(t('translate.noSource')); return Promise.resolve(false); }
   const from = s.tracks.find((x) => x.id === sourceId)!.lang;
   const index = rows.findIndex((r) => r.key === row.key);
-  const task: TranslateTask = { key: editKey(trackId, row.key), text: textOf(row, sourceId), context: contextBefore(rows, index, sourceId, trackId, textOf) };
+  // One line from the menu is answered quickly: the window around it and the notes, not the whole film.
+  const task: TranslateTask = {
+    key: editKey(trackId, row.key), text: textOf(row, sourceId),
+    context: contextBefore(rows, index, sourceId, trackId, textOf), after: contextAfter(rows, index, sourceId, textOf),
+  };
   return runJob(t('translate.job.cell'), 1, async (signal) => {
     const result = await runTasks([task], { from, to: target.lang, maxLine: limitsFor(target.lang, s.qa).line, signal });
     if (!result.lines.length) throw new Error(t('translate.noAnswer'));
@@ -275,16 +325,26 @@ export function reviewMeaning(): Promise<boolean> {
   const llm = useLlm.getState();
   if (llm.kind === 'builtin' || !usesModelServer(llm)) { s.notify(t('review.needModel')); return Promise.resolve(false); }
 
+  // Rows carry every language, so the window is narrower than for translation: 10 rows before and 3 after.
+  const { before, after } = llm.context === 'short' ? { before: 2, after: 0 } : { before: 10, after: 3 };
+  const film = wholeFilm() ? filmOf(rows, reference.id, textOf) : undefined;
+  const notes = filmNotes();
+
   return runJob(t('review.job'), indexed.length, async (signal, progress) => {
+    reserveContext(film);
     let fixed = 0, filled = 0, skipped = 0;
     for (let b = 0; b < indexed.length; b += REVIEW_BATCH) {
       signal.throwIfAborted();
       const batch = indexed.slice(b, b + REVIEW_BATCH);
-      const first = batch[0].i;
-      const context = rows.slice(Math.max(0, first - 2), first).map(toRow);
+      const first = batch[0].i, last = batch[batch.length - 1].i;
+      const context = rows.slice(Math.max(0, first - before), first).map(toRow);
+      const following = rows.slice(last + 1, last + 1 + after).map(toRow);
       const glossary = langs.flatMap((l) => glossaryPairs(useProject.getState().glossary, reference.lang, l.replace(/-\d+$/, ''), batch.map(({ r }) => textOf(r, reference.id))));
       const ask = async (part: typeof batch) => {
-        const input = { reference: reference.lang, langs, rows: part.map(({ r }) => toRow(r)), context, glossary, explainIn: useI18n.getState().lang, limits };
+        const input = {
+          reference: reference.lang, langs, rows: part.map(({ r }) => toRow(r)), context, after: following, glossary,
+          explainIn: useI18n.getState().lang, limits, notes, film,
+        };
         return parseReview(await chat(llm, buildReviewMessages(input), signal, true), input);
       };
       // A batch the model could not answer in JSON is split once; what still fails is left unchecked.
@@ -310,6 +370,63 @@ export function reviewMeaning(): Promise<boolean> {
   }, 'history.review');
 }
 
+/**
+ * The whole film as context for the current project: its size in tokens (reference track) and the context the model
+ * needs for it. Zero tokens before the tracks are aligned.
+ */
+export function filmContext(): { tokens: number; size: number } {
+  const { s, rows, textOf } = projectView();
+  if (!s.referenceId || !rows.length) return { tokens: 0, size: 0 };
+  const tokens = estimateTokens(filmOf(rows, s.referenceId, textOf)) + estimateTokens(s.filmNotes);
+  return { tokens, size: filmContextSize(tokens) };
+}
+
+// ---------------------------------------------------------------- film notes
+
+/** Lines per request when the model reads the film for its notes: with the notes they fit an ordinary context. */
+const NOTES_PART = 220;
+
+/** How many requests the notes take for the current project (0 — nothing to read). */
+export function notesParts(): number {
+  const { s, rows, textOf } = projectView();
+  if (!s.referenceId) return 0;
+  return Math.ceil(filmOf(rows, s.referenceId, textOf).split('\n').filter(Boolean).length / NOTES_PART);
+}
+
+/**
+ * The model reads the reference track part by part and keeps short notes about the film: characters and their sex,
+ * who speaks to whom informally or formally, the setting, recurring terms, tone. Each part updates the notes;
+ * they replace the notes in the project at the end (a stopped run keeps what it has written).
+ */
+export function makeFilmNotes(): Promise<boolean> {
+  const { s, rows, textOf } = projectView();
+  const reference = s.tracks.find((x) => x.id === s.referenceId);
+  const llm = useLlm.getState();
+  if (!reference) return Promise.resolve(false);
+  if (llm.kind === 'builtin' || !usesModelServer(llm)) { s.notify(t('notes.needModel')); return Promise.resolve(false); }
+  const lines = filmOf(rows, reference.id, textOf).split('\n').filter(Boolean);
+  const parts = Math.ceil(lines.length / NOTES_PART);
+  if (!parts) { s.showToast(t('notes.nothing')); return Promise.resolve(false); }
+  return runJob(t('notes.job'), parts, async (signal, progress) => {
+    let notes = '';
+    try {
+      for (let p = 0; p < parts; p++) {
+        signal.throwIfAborted();
+        const part = lines.slice(p * NOTES_PART, (p + 1) * NOTES_PART);
+        const answer = notesFromAnswer(await chat(llm, buildNotesMessages({
+          lang: reference.lang, notes, lines: part, from: p * NOTES_PART, total: lines.length, inLang: useI18n.getState().lang,
+        }), signal));
+        // A part the model answered with nothing keeps the notes so far.
+        if (answer) notes = answer;
+        progress(p + 1);
+      }
+      return t('notes.done');
+    } finally {
+      if (notes) useProject.getState().setFilmNotes(notes);
+    }
+  });
+}
+
 // ---------------------------------------------------------------- a whole new track
 
 /** Translates a loaded track into another language and adds the result as a new track. */
@@ -319,11 +436,14 @@ export function translateTrack(sourceId: string, lang: string): Promise<boolean>
   const removed = new Set(s.removed[sourceId] ?? []);
   const at = filmPosition(source.cues);
   const cues = source.cues.filter((c) => !removed.has(c.id) && spoken(c.text, at(c.start)));
+  const { before, after } = contextWindow();
   const tasks: TranslateTask[] = cues.map((c, i) => ({
     key: String(c.id),
     text: c.text,
-    context: cues.slice(Math.max(0, i - CONTEXT_LINES), i).map((x) => ({ source: x.text, key: String(x.id) })),
+    context: cues.slice(Math.max(0, i - before), i).map((x) => ({ source: x.text, key: String(x.id) })),
+    after: cues.slice(i + 1, i + 1 + after).map((x) => x.text),
   }));
+  const film = wholeFilm() ? filmText(cues.map((c) => c.text)) : undefined;
   const translated = new Map<number, string>();
   const llm = useLlm.getState();
   const model = llm.kind === 'builtin' ? 'SubConstructor' : llm.model || llm.kind;
@@ -342,7 +462,7 @@ export function translateTrack(sourceId: string, lang: string): Promise<boolean>
   return runJob(t('translate.job.track', { lang }), tasks.length, async (signal, progress) => {
     try {
       const result = await runTasks(tasks, {
-        from: source.lang, to: lang, maxLine: limitsFor(lang, s.qa).line, signal,
+        from: source.lang, to: lang, maxLine: limitsFor(lang, s.qa).line, signal, film,
         onBatch: (lines, d) => { for (const l of lines) translated.set(Number(l.key), tidy(l.text, lang)); progress(d); },
       });
       return result.failed.length ? t('translate.doneWithFailed', { n: translated.size, failed: result.failed.length }) : t('translate.trackDone', { n: translated.size });

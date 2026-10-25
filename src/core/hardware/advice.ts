@@ -51,11 +51,23 @@ export interface Advice {
   more: Choice[];
 }
 
-/** Memory a model takes while translating: the file, the 8K-token context and the server's own needs. */
-export const memoryNeed = (m: ModelSpec) => m.sizeGb + 0.5 + 0.06 * m.sizeGb;
+/**
+ * Memory a model takes while translating: the file, the 8K-token context and the server's own needs —
+ * plus `extraTokens` of context beyond 8K (the whole film). Qwen 3.5 and Gemma 4 keep long context compactly;
+ * the per-token cost grows with the model.
+ */
+export const memoryNeed = (m: ModelSpec, extraTokens = 0) =>
+  m.sizeGb + 0.5 + 0.06 * m.sizeGb + (Math.max(0, extraTokens) / 1000) * (0.02 + 0.002 * m.sizeGb);
 
 /** Ordinary memory left for a model after the system and the open programs. */
 const spareRam = (ramGb: number) => Math.max(0, ramGb - 8);
+
+/** Where a model would run: all in the card's memory, partly in RAM, or nowhere (null). */
+export function placementFor(m: ModelSpec, vramGb: number, ramGb: number, extraTokens = 0): Placement | null {
+  const need = memoryNeed(m, extraTokens);
+  if (need <= vramGb) return 'gpu';
+  return vramGb >= 3 && need - vramGb <= spareRam(ramGb) ? 'split' : null;
+}
 
 /** Graphics memory a unified-memory machine (Apple M, Ryzen AI Max) gives to a model. */
 export const unifiedBudget = (ramGb: number) => Math.round(ramGb * (ramGb >= 64 ? 0.75 : 0.65));
@@ -64,14 +76,9 @@ export const unifiedBudget = (ramGb: number) => Math.round(ramGb * (ramGb >= 64 
  * The model for this computer: the most exact one that fits into the card's memory — or nearly fits
  * (a dense model may spill 5 %, a MoE model 30 %). `vramGb` 0 means no usable graphics card.
  */
-export function advise(vramGb: number, ramGb: number): Advice {
-  const spare = spareRam(ramGb);
-  const placement = (m: ModelSpec): Placement | null => {
-    const need = memoryNeed(m);
-    if (need <= vramGb) return 'gpu';
-    return vramGb >= 3 && need - vramGb <= spare ? 'split' : null;
-  };
-  const spill = (m: ModelSpec) => Math.max(0, memoryNeed(m) - vramGb) / memoryNeed(m);
+export function advise(vramGb: number, ramGb: number, extraTokens = 0): Advice {
+  const placement = (m: ModelSpec) => placementFor(m, vramGb, ramGb, extraTokens);
+  const spill = (m: ModelSpec) => Math.max(0, memoryNeed(m, extraTokens) - vramGb) / memoryNeed(m, extraTokens);
   const speedOf = (m: ModelSpec, p: Placement): Speed =>
     p === 'gpu' ? 'fast' : m.moe ? (spill(m) <= 0.3 ? 'fast' : 'medium') : spill(m) <= 0.15 ? 'medium' : 'slow';
   const fits = (m: ModelSpec, dense: number, moe: number) => {

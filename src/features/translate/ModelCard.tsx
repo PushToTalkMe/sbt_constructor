@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useProject } from '@features/project/store';
 import { isTauri } from '@platform/files';
-import { useT } from '@shared/i18n';
+import { useI18n, useT } from '@shared/i18n';
 import { Button, Icon, uiClass } from '@shared/ui';
-import { PROVIDERS, listModels, useLlm } from './providers';
+import { filmContext } from './jobs';
+import { PROVIDERS, listModels, useLlm, type ContextMode } from './providers';
 import s from './TranslateScreen.module.css';
 
 /**
@@ -84,11 +86,47 @@ function ServerFields() {
           <input className={uiClass.input} type="password" value={llm.apiKey} autoComplete="off" onChange={(e) => llm.update({ apiKey: e.target.value })} />
         </label>
       )}
+      <ContextField />
       <div className={s.row}>
         <Button variant="primary" icon="cpu" disabled={busy || !llm.url.trim()} onClick={() => void test()}>{t('translate.test')}</Button>
         {status && <span className={status.ok ? s.ok : s.fail}><Icon name={status.ok ? 'checkCircle' : 'alertCircle'} />{status.text}</span>}
       </div>
       <p className={s.note}><Icon name="shield" size={14} />{t(isTauri ? 'translate.local' : 'translate.cors')}</p>
+    </>
+  );
+}
+
+/** How much of the film the model sees: three lines, a window around the lines, or the whole film. */
+function ContextField() {
+  const t = useT();
+  const lang = useI18n((x) => x.lang);
+  const llm = useLlm();
+  const run = useProject((st) => st.run);
+  const edits = useProject((st) => st.edits);
+  const notes = useProject((st) => st.filmNotes);
+  // The film's size only matters for the whole-film mode.
+  const film = useMemo(() => (llm.context === 'film' && run ? filmContext() : null), [llm.context, run, edits, notes]);
+  const k = (n: number) => Math.round(n / 1000).toLocaleString(lang);
+  // Context sizes are counted in 1024s (32K = 32 768).
+  const kb = (n: number) => Math.round(n / 1024).toLocaleString(lang);
+  const server = PROVIDERS.find((p) => p.kind === llm.kind)?.name ?? '';
+  return (
+    <>
+      <label className={s.field}>
+        <span className={uiClass.label}>{t('translate.context')}</span>
+        <select className={uiClass.select} value={llm.context} onChange={(e) => llm.update({ context: e.target.value as ContextMode })}>
+          {(['short', 'wide', 'film'] as const).map((m) => <option key={m} value={m}>{t(`translate.context.${m}`)}</option>)}
+        </select>
+      </label>
+      <p className={s.note}>
+        <Icon name="layers" size={14} />
+        {llm.context !== 'film' ? t(`translate.context.${llm.context}Note`)
+          : film?.tokens ? t('translate.context.filmNote', { tokens: k(film.tokens), ctx: kb(film.size) })
+            : t('translate.context.filmNoRun')}
+      </p>
+      {llm.context === 'film' && llm.kind !== 'ollama' && film?.size ? (
+        <p className={s.note}><Icon name="alert" size={14} />{t('translate.context.filmServer', { server, ctx: kb(film.size) })}</p>
+      ) : null}
     </>
   );
 }
