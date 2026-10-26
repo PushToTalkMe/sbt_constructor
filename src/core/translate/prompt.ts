@@ -2,7 +2,7 @@
  * What a local model is asked and how its answer is read back.
  * Subtitles go in as numbered lines ("[3] text"), "<br>" marks a line break inside one subtitle.
  */
-import { isDialogueLine } from '../formats/tags';
+import { isDialogueLine, normalizeTags } from '../formats/tags';
 import { BIDI_MARKS_RE, rewrap, visibleLength } from '../text/layout';
 
 export interface ChatMessage {
@@ -73,7 +73,7 @@ export function englishName(lang: string): string {
 
 /** Subtitle text as the model sees it: one line, "<br>" between lines, only <i> tags kept. */
 export function toModelText(text: string): string {
-  return text
+  return normalizeTags(text)
     .replace(/\{\\[^}]*\}/g, '')
     .replace(/<(?!\/?i>)[^>]*>/gi, '')
     .replace(BIDI_MARKS_RE, '')

@@ -27,14 +27,96 @@ export interface RunInput {
    * The files stay as loaded; every track is moved by the same amount, so the alignment itself does not change.
    */
   shift?: number;
+  /**
+   * Every time is multiplied by this first (the video runs at another speed: 25 fps against 23.976 and the like).
+   * Time on the video = scale × time in the files + shift.
+   */
+  scale?: number;
+  /** The video is another cut of the film: from some places on the subtitles move further, or a scene is missing. */
+  cuts?: readonly TimeCut[];
 }
 
-/** Cues moved by `seconds`; nothing goes before the start of the film. */
-export function shiftCues(cues: readonly Cue[], seconds: number): Cue[] {
-  if (!seconds) return cues as Cue[];
+/**
+ * A place where the video's cut differs from the subtitles' (a scene added or removed). Times are those of the
+ * reference track's file, so later shifts and speed changes do not move the place.
+ */
+export interface TimeCut {
+  /** Reference file time where this piece of the film starts (the first line of it). */
+  from: number;
+  /** Seconds added from here on (until the next cut), on top of scale × time + shift. */
+  delta: number;
+  /** Lines from `from` to this reference file time are not in the video (a scene cut out of it): they go. */
+  dropTo?: number;
+}
+
+/**
+ * The cuts on the common timeline (after scale and shift). A cut begins a little before its first line — halfway into
+ * the pause before it, at most 0.5 s — so lines of other tracks timed slightly early still fall on the right side.
+ */
+export function cutMap(cuts: readonly TimeCut[], reference: readonly Cue[], shift: number, scale: number) {
+  const ends = reference.map((c) => c.end).sort((a, b) => a - b);
+  const placed = [...cuts].sort((a, b) => a.from - b.from).map((c) => {
+    const at = c.from * scale + shift;
+    let prevEnd = -Infinity;
+    for (const e of ends) { if (e <= at) prevEnd = e; else break; }
+    return { at: at - Math.min(0.5, Math.max(0, (at - prevEnd) / 2)), delta: c.delta, dropEnd: c.dropTo === undefined ? undefined : c.dropTo * scale + shift };
+  });
+  const deltaAt = (t: number) => {
+    let d = 0;
+    for (const c of placed) { if (t >= c.at) d = c.delta; else break; }
+    return d;
+  };
+  const dropped = (c: Cue) => placed.some((p) => p.dropEnd !== undefined && c.start >= p.at && (c.start + c.end) / 2 <= p.dropEnd + 0.25);
+  return {
+    deltaAt,
+    /** Cues of a cut-out scene go; the others move by their piece's amount. */
+    apply(cues: readonly Cue[]): Cue[] {
+      if (!placed.length) return cues as Cue[];
+      return cues.filter((c) => !dropped(c)).map((c) => {
+        const d = deltaAt(c.start);
+        if (!d) return c;
+        const start = Math.max(0, Math.round((c.start + d) * 1000) / 1000);
+        return { ...c, start, end: Math.max(start + 0.1, Math.round((c.end + d) * 1000) / 1000) };
+      });
+    },
+  };
+}
+
+/** The amount added at reference file time `t` by a list of cuts (the last cut at or before it). */
+const deltaAtFile = (cuts: readonly TimeCut[], t: number) => {
+  let d = 0;
+  for (const c of [...cuts].sort((a, b) => a.from - b.from)) { if (t >= c.from) d = c.delta; else break; }
+  return d;
+};
+
+/**
+ * New cuts on top of the present ones, after the whole timeline was retimed by `scale` (the amounts of the present
+ * cuts are on that timeline, so they scale too). At every place either list changes, the amounts add up.
+ */
+export function composeCuts(present: readonly TimeCut[], scale: number, added: readonly TimeCut[]): TimeCut[] {
+  const places = [...new Set([...present, ...added].map((c) => c.from))].sort((a, b) => a - b);
+  return places.map((from) => {
+    const drops = [...present, ...added].filter((c) => c.from === from && c.dropTo !== undefined).map((c) => c.dropTo!);
+    const delta = Math.round((deltaAtFile(present, from) * scale + deltaAtFile(added, from)) * 1000) / 1000;
+    return { from, delta, ...(drops.length ? { dropTo: Math.max(...drops) } : {}) };
+  });
+}
+
+/**
+ * Where each cut begins on the present timeline (the lines after it already moved by its amount): to move hand-made
+ * times along with the cuts, and back when they are undone.
+ */
+export function cutsOnTimeline(cuts: readonly TimeCut[], shift: number, scale: number): Array<{ at: number; delta: number }> {
+  return [...cuts].sort((a, b) => a.from - b.from).map((c) => ({ at: c.from * scale + shift + c.delta, delta: c.delta }));
+}
+
+/** Cues retimed: `scale` × time + `seconds`; nothing goes before the start of the film. */
+export function shiftCues(cues: readonly Cue[], seconds: number, scale = 1): Cue[] {
+  if (!seconds && scale === 1) return cues as Cue[];
+  const at = (t: number) => Math.round((t * scale + seconds) * 1000) / 1000;
   return cues.map((c) => {
-    const start = Math.max(0, Math.round((c.start + seconds) * 1000) / 1000);
-    return { ...c, start, end: Math.max(start + 0.1, Math.round((c.end + seconds) * 1000) / 1000) };
+    const start = Math.max(0, at(c.start));
+    return { ...c, start, end: Math.max(start + 0.1, at(c.end)) };
   });
 }
 
@@ -87,11 +169,15 @@ function inherit(trackId: string, cues: readonly Cue[], reference: readonly Cue[
 }
 
 export function runAlignment(input: RunInput): RunOutput {
-  const shift = input.shift ?? 0;
+  const shift = input.shift ?? 0, scale = input.scale ?? 1;
   const refRemoved = new Set(input.removed[input.reference.id] ?? []);
-  const reference = shiftCues(input.reference.cues.filter((c) => !refRemoved.has(c.id)), shift);
+  // Other tracks are synchronised to the reference before the cuts (both on the same, uncut timeline); then every
+  // track takes the cuts on that common timeline, so a cut moves all languages at the same place.
+  const uncut = shiftCues(input.reference.cues.filter((c) => !refRemoved.has(c.id)), shift, scale);
+  const cuts = cutMap(input.cuts ?? [], uncut, shift, scale);
+  const reference = cuts.apply(uncut);
   const targets = input.targets.slice(0, MAX_TRACKS - 1);
-  const cuesOf = (track: Track) => { const removed = new Set(input.removed[track.id] ?? []); return shiftCues(track.cues.filter((c) => !removed.has(c.id)), shift); };
+  const cuesOf = (track: Track) => { const removed = new Set(input.removed[track.id] ?? []); return shiftCues(track.cues.filter((c) => !removed.has(c.id)), shift, scale); };
   const sourceOf = (track: Track) => {
     const from = track.origin?.from;
     if (from === input.reference.id) return 'reference' as const;
@@ -103,16 +189,19 @@ export function runAlignment(input: RunInput): RunOutput {
   for (const track of targets) {
     if (sourceOf(track)) continue;
     const cues = cuesOf(track);
-    const sync = synchronize(reference, cues, { anchors: input.anchors[track.id] ?? [] });
-    const synced = applySync(cues, sync);
+    const sync = synchronize(uncut, cues, { anchors: input.anchors[track.id] ?? [] });
+    const syncedUncut = applySync(cues, sync);
+    const synced = cuts.apply(syncedUncut);
     const resolutions = new Map(Object.entries(input.resolutions[track.id] ?? {}).map(([id, r]) => [Number(id), r]));
     const alignment = pairTrack(reference, synced, resolutions);
-    runs.set(track.id, { trackId: track.id, sync, synced, alignment, causes: findCauses(reference, cues, synced, sync) });
+    runs.set(track.id, { trackId: track.id, sync, synced, alignment, causes: findCauses(uncut, cues, syncedUncut, sync) });
   }
   for (const track of targets) {
     const source = sourceOf(track);
     if (!source) continue;
-    runs.set(track.id, inherit(track.id, cuesOf(track), reference, source === 'reference' ? source : runs.get(source.id)!));
+    // A translation of the reference has the reference's times: it takes the same cuts.
+    const cues = source === 'reference' ? cuts.apply(cuesOf(track)) : cuesOf(track);
+    runs.set(track.id, inherit(track.id, cues, reference, source === 'reference' ? source : runs.get(source.id)!));
   }
   const tracks = targets.map((t) => runs.get(t.id)!);
   const grid = buildGrid(reference, tracks.map((t) => ({ trackId: t.trackId, alignment: t.alignment })));

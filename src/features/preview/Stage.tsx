@@ -1,6 +1,6 @@
 import type { MergedLook } from '@core/merge/export';
 import { formatShortTime } from '@core/formats';
-import { stripTags } from '@core/formats/tags';
+import { styledLines } from '@core/formats/tags';
 import type { Direction } from '@core/model/types';
 import s from './Stage.module.css';
 
@@ -21,10 +21,9 @@ interface StageProps {
 function Lines({ part, alt }: { part: StageLine; alt?: boolean }) {
   return (
     <span className={alt ? s.alt : undefined} data-tr-lang={part.lang} data-tr-text={part.lang ? part.text : undefined}>
-      {part.text.split('\n').map((line, i) => {
-        const italic = /<i>/i.test(line);
-        return <span key={i} className={s.ln} dir={part.dir} style={italic ? { fontStyle: 'italic' } : undefined}>{stripTags(line)}</span>;
-      })}
+      {styledLines(part.text).map((line, i) => (
+        <span key={i} className={s.ln} dir={part.dir} style={line.italic ? { fontStyle: 'italic' } : undefined}>{line.text}</span>
+      ))}
     </span>
   );
 }

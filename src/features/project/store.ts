@@ -9,7 +9,7 @@ import { decodeBytes, guessLanguage, isRtlLanguage } from '@core/encoding';
 import { parseSubtitles } from '@core/formats';
 import type { MergedLook } from '@core/merge/export';
 import type { Track } from '@core/model/types';
-import { MAX_TRACKS, type RunInput, type RunOutput } from '@core/project';
+import { composeCuts, cutsOnTimeline, MAX_TRACKS, type RunInput, type RunOutput, type TimeCut } from '@core/project';
 import { baseText, splitParent, withTiming, type GridRow, type RowTime } from '@core/merge/grid';
 import { DEFAULT_QA, fixAll, ISSUE_KINDS, type FixSet, type QaSettings } from '@core/quality/check';
 import type { Anchor } from '@core/sync/sync';
@@ -47,9 +47,15 @@ export interface ProjectData {
   timing: RowTimes;
   /** Seconds every subtitle is moved by (checked on the user's video); the files stay as loaded. */
   timeShift: number;
+  /** Every time is multiplied by this before the shift (the video runs at another speed; 1 — the same). */
+  timeScale: number;
+  /** The video is another cut of the film: places where the shift changes, scenes missing from it (by sound). */
+  timeCuts: TimeCut[];
   glossary: GlossaryEntry[];
   /** Notes about the film for the model: characters, their sex, who says "ты"/"вы" to whom, setting, terms. */
   filmNotes: string;
+  /** Language → words the spell check must accept (added from the menu: names, slang of this film). */
+  spellIgnore: Record<string, string[]>;
   qa: QaSettings;
   look: MergedLook;
   /** Track ids from top to bottom in merged output. */
@@ -62,7 +68,7 @@ export interface ProjectData {
 }
 
 /** The part of the project that undo/redo restores. */
-type Snapshot = Pick<ProjectData, 'tracks' | 'referenceId' | 'removed' | 'anchors' | 'resolutions' | 'edits' | 'machine' | 'notes' | 'timing' | 'timeShift'>;
+type Snapshot = Pick<ProjectData, 'tracks' | 'referenceId' | 'removed' | 'anchors' | 'resolutions' | 'edits' | 'machine' | 'notes' | 'timing' | 'timeShift' | 'timeScale' | 'timeCuts'>;
 
 interface HistoryEntry {
   /** What the action was, for the undo/redo button titles. */
@@ -108,7 +114,10 @@ interface ProjectState extends ProjectData {
   past: HistoryEntry[];
   future: HistoryEntry[];
 
-  addFiles(files: File[]): Promise<void>;
+  /** Adds subtitle files as tracks; `reference` — the name of an added file that becomes the reference. */
+  addFiles(files: File[], options?: { reference?: string }): Promise<void>;
+  /** Replaces the whole project (an opened project file, or an empty one). History starts anew. */
+  loadProject(data: ProjectData, raw?: Record<string, Uint8Array>): Promise<void>;
   removeTrack(id: string): void;
   setReference(id: string): void;
   setEncoding(id: string, encoding: string): void;
@@ -133,6 +142,18 @@ interface ProjectState extends ProjectData {
    */
   shiftAll(seconds: number, applied?: () => void): Promise<void>;
   /**
+   * Times on the video become `scale` × the present times + `seconds` (found by timing to the video's sound),
+   * for every language at once. One undo step.
+   */
+  retimeAll(scale: number, seconds: number, label?: MessageKey, applied?: () => void): Promise<void>;
+  /**
+   * The video is another cut: like `retimeAll`, plus places (reference file times) from which the subtitles move by
+   * a further amount, and scenes missing from the video whose lines go. One undo step.
+   */
+  applyCuts(scale: number, seconds: number, cuts: TimeCut[], applied?: () => void): Promise<void>;
+  /** Times as in the files again: no shift, no speed change, no cuts (hand-made times move back too). */
+  restoreTimes(): Promise<void>;
+  /**
    * The recommended choice everywhere, as one undo step: remove translator ads, resolve disputed places as
    * suggested (both followed by a new alignment), then apply every automatic quality fix.
    */
@@ -140,6 +161,8 @@ interface ProjectState extends ProjectData {
   addTranslatedTrack(track: Track): Promise<void>;
   setGlossary(glossary: GlossaryEntry[]): void;
   setFilmNotes(notes: string): void;
+  /** The spell check accepts this word from now on (language code without region). */
+  ignoreWord(lang: string, word: string): void;
   setQa(patch: Partial<QaSettings>): void;
   /** Saves the current state as one undo step. */
   remember(label: MessageKey): void;
@@ -161,7 +184,7 @@ const t = (key: MessageKey, params?: Record<string, string | number>) => transla
 let idCounter = 0;
 export const newId = (prefix = 't') => `${prefix}${Date.now().toString(36)}${(idCounter++).toString(36)}`;
 
-const EMPTY: ProjectData = {
+export const EMPTY_PROJECT: ProjectData = {
   tracks: [],
   referenceId: null,
   removed: {},
@@ -172,8 +195,11 @@ const EMPTY: ProjectData = {
   notes: {},
   timing: {},
   timeShift: 0,
+  timeScale: 1,
+  timeCuts: [],
   glossary: [],
   filmNotes: '',
+  spellIgnore: {},
   qa: DEFAULT_QA,
   look: 'stack',
   order: [],
@@ -183,12 +209,26 @@ const EMPTY: ProjectData = {
   baseName: '',
 };
 
+/** Saved data completed with defaults (older saves lack newer fields). */
+export const withDefaults = (saved: Partial<ProjectData>): ProjectData => ({
+  ...EMPTY_PROJECT, ...saved,
+  qa: { ...DEFAULT_QA, ...saved.qa },
+  exportFiles: { ...EMPTY_PROJECT.exportFiles, ...saved.exportFiles },
+});
+
+/** Exactly what is saved: in the browser between sessions and in a project file. */
+export const projectDataOf = (s: ProjectData): ProjectData => ({
+  tracks: s.tracks, referenceId: s.referenceId, removed: s.removed, anchors: s.anchors, resolutions: s.resolutions,
+  edits: s.edits, machine: s.machine, notes: s.notes, timing: s.timing, timeShift: s.timeShift, timeScale: s.timeScale, timeCuts: s.timeCuts, glossary: s.glossary, filmNotes: s.filmNotes,
+  spellIgnore: s.spellIgnore, qa: s.qa, look: s.look, order: s.order, exportEncoding: s.exportEncoding, exportFiles: s.exportFiles, rtlMarks: s.rtlMarks, baseName: s.baseName,
+});
+
 function loadSaved(): ProjectData {
   try {
     const saved = JSON.parse(localStorage.getItem(STORE_KEY) ?? 'null') as Partial<ProjectData> | null;
-    return saved ? { ...EMPTY, ...saved, qa: { ...DEFAULT_QA, ...saved.qa } } : EMPTY;
+    return saved ? withDefaults(saved) : EMPTY_PROJECT;
   } catch {
-    return EMPTY;
+    return EMPTY_PROJECT;
   }
 }
 
@@ -219,7 +259,8 @@ function normalizeOrder(order: readonly string[], tracks: readonly Track[], refe
 
 const snap = (s: ProjectData): Snapshot => ({
   tracks: s.tracks, referenceId: s.referenceId, removed: s.removed, anchors: s.anchors,
-  resolutions: s.resolutions, edits: s.edits, machine: s.machine, notes: s.notes, timing: s.timing, timeShift: s.timeShift,
+  resolutions: s.resolutions, edits: s.edits, machine: s.machine, notes: s.notes, timing: s.timing, timeShift: s.timeShift, timeScale: s.timeScale,
+  timeCuts: s.timeCuts,
 });
 
 /** Text of a track in a row with edits — the same rule as features/project/selectors (kept here to avoid an import cycle). */
@@ -262,18 +303,74 @@ const fixCount = (f: FixSet) => f.texts.length + f.timing.length + f.splits.leng
 /** Did anything that "Свести всё" depends on change? Edits and timing are applied on top of the result. */
 const alignmentChanged = (a: Snapshot, b: Snapshot) =>
   a.tracks !== b.tracks || a.referenceId !== b.referenceId || a.removed !== b.removed || a.anchors !== b.anchors || a.resolutions !== b.resolutions
-  || a.timeShift !== b.timeShift;
+  || a.timeShift !== b.timeShift || a.timeScale !== b.timeScale || a.timeCuts !== b.timeCuts;
 
-/** Hand-made times and cut rows moved together with the subtitles. */
-function shiftTiming(timing: RowTimes, seconds: number): RowTimes {
-  const move = (x: number) => Math.max(0, Math.round((x + seconds) * 1000) / 1000);
+/** Hand-made times and cut rows retimed together with the subtitles: `scale` × time + `seconds`. */
+function shiftTiming(timing: RowTimes, seconds: number, scale = 1): RowTimes {
+  const move = (x: number) => Math.max(0, Math.round((x * scale + seconds) * 1000) / 1000);
   return Object.fromEntries(Object.entries(timing).map(([key, t]) => {
     const start = move(t.start);
     return [key, { start, end: Math.max(start + 0.1, move(t.end)), ...(t.split ? { split: { ...t.split, at: move(t.split.at) } } : {}) }];
   }));
 }
 
+/** Hand-made times moved by the amount of the cut piece their row starts in (the whole row moves together). */
+function moveTimingBy(timing: RowTimes, by: (start: number) => number): RowTimes {
+  const at = (x: number, d: number) => Math.max(0, Math.round((x + d) * 1000) / 1000);
+  return Object.fromEntries(Object.entries(timing).map(([key, t]) => {
+    const d = by(t.start);
+    if (!d) return [key, t];
+    const start = at(t.start, d);
+    return [key, { start, end: Math.max(start + 0.1, at(t.end, d)), ...(t.split ? { split: { ...t.split, at: at(t.split.at, d) } } : {}) }];
+  }));
+}
+
+/** The amount of the cut a present time lies in (cuts already applied: their pieces follow each other). */
+function cutDeltaAt(marks: ReadonlyArray<{ at: number; delta: number }>, t: number): number {
+  let d = 0;
+  for (const m of marks) { if (t >= m.at - 0.5) d = m.delta; else break; }
+  return d;
+}
+
 export const useProject = create<ProjectState>((set, get) => {
+  /**
+   * Times on the video become `scale` × the present times + `seconds`, and from each of `cuts` (reference file
+   * times) on, the subtitles move by its further amount (lines of a missing scene go). The present cuts' amounts
+   * scale with the timeline. All languages share the grid, so they move together; the new result, the moved
+   * hand-made times and cut rows arrive in one update — no moment where half of the rows have moved.
+   */
+  const retime = async (scale: number, seconds: number, cuts: TimeCut[], label: MessageKey, applied?: () => void) => {
+    const step = Math.round(seconds * 1000) / 1000;
+    const s = get();
+    const reference = s.tracks.find((x) => x.id === s.referenceId);
+    if ((!step && Math.abs(scale - 1) < 1e-7 && !cuts.length) || !reference || !s.run) return;
+    // Present times are timeScale × file + timeShift (+ the present cuts); the new ones scale × that + step.
+    const timeScale = Math.round(s.timeScale * scale * 1e7) / 1e7;
+    const timeShift = Math.round((s.timeShift * scale + step) * 1000) / 1000;
+    const timeCuts = composeCuts(s.timeCuts, scale, cuts);
+    // Where the new cuts begin on the retimed timeline (before their own amounts): hand-made times past them move on.
+    const marks = cutsOnTimeline(s.timeCuts, s.timeShift, s.timeScale);
+    const newMarks = [...cuts].sort((a, b) => a.from - b.from).map((c) => {
+      const present = s.timeScale * c.from + s.timeShift + cutDeltaAt(marks, s.timeScale * c.from + s.timeShift);
+      return { at: scale * present + step, delta: c.delta };
+    });
+    s.remember(label);
+    set({ running: true });
+    try {
+      const run = await runInBackground({
+        reference, targets: s.tracks.filter((x) => x.id !== s.referenceId), removed: s.removed, anchors: s.anchors, resolutions: s.resolutions,
+        shift: timeShift, scale: timeScale, cuts: timeCuts,
+      });
+      set((cur) => ({
+        run, running: false, stale: false, timeShift, timeScale, timeCuts,
+        timing: moveTimingBy(shiftTiming(cur.timing, step, scale), (t) => cutDeltaAt(newMarks, t)),
+      }));
+      applied?.();
+    } catch (error) {
+      set({ running: false, notice: error instanceof Error ? error.message : String(error) });
+    }
+  };
+
   /** Runs the alignment again when it is possible, otherwise drops the old result. */
   const realign = async () => {
     const s = get();
@@ -320,7 +417,16 @@ export const useProject = create<ProjectState>((set, get) => {
     undo: () => restore('past'),
     redo: () => restore('future'),
 
-    async addFiles(files) {
+    async loadProject(data, raw = {}) {
+      set({
+        ...withDefaults(data),
+        raw, run: null, running: false, stale: data.tracks.length >= 2, notice: null, selectedKey: null, disputesOpen: false,
+        past: [], future: [], tab: data.tracks.length >= 2 ? 'align' : 'files',
+      });
+      await realign();
+    },
+
+    async addFiles(files, options) {
       const added: Track[] = [];
       const raw: Record<string, Uint8Array> = {};
       const errors: string[] = [];
@@ -344,12 +450,18 @@ export const useProject = create<ProjectState>((set, get) => {
       get().remember('history.addFiles');
       set((s) => {
         const tracks = [...s.tracks, ...added];
-        const referenceId = s.referenceId ?? added[0].id;
+        const chosen = options?.reference ? added.find((x) => x.fileName === options.reference)?.id : undefined;
+        const referenceId = chosen ?? s.referenceId ?? added[0].id;
         const reference = tracks.find((x) => x.id === referenceId)!;
+        // A new reference: anchors and resolutions refer to the old one's cues (as in setReference).
+        const newReference = !!s.referenceId && referenceId !== s.referenceId;
         return {
           tracks,
           referenceId,
-          order: normalizeOrder(s.order, tracks, referenceId),
+          ...(newReference ? { anchors: {}, resolutions: {}, run: null } : {}),
+          order: newReference
+            ? [...normalizeOrder(s.order, tracks, s.referenceId).filter((x) => x !== referenceId), referenceId]
+            : normalizeOrder(s.order, tracks, referenceId),
           raw: { ...s.raw, ...raw },
           baseName: s.baseName || baseNameOf(reference.fileName),
           stale: true,
@@ -382,12 +494,14 @@ export const useProject = create<ProjectState>((set, get) => {
 
     setReference(id) {
       get().remember('history.reference');
-      // Anchors and resolutions refer to reference cue ids, so they no longer apply.
+      // Anchors and resolutions refer to reference cue ids, so they no longer apply; cuts are placed by the
+      // reference's own times, so they go too (hand-made times move back out of them).
       set((s) => ({
         referenceId: id,
         order: [...s.order.filter((x) => x !== id), id],
         anchors: {},
         resolutions: {},
+        ...(s.timeCuts.length ? { timeCuts: [], timing: moveTimingBy(s.timing, (t) => -cutDeltaAt(cutsOnTimeline(s.timeCuts, s.timeShift, s.timeScale), t)) } : {}),
         run: null,
         stale: true,
       }));
@@ -414,7 +528,7 @@ export const useProject = create<ProjectState>((set, get) => {
       const reference = s.tracks.find((x) => x.id === s.referenceId);
       const targets = s.tracks.filter((x) => x.id !== s.referenceId);
       if (!reference || !targets.length) { set({ notice: t('files.needTwo') }); return; }
-      const input: RunInput = { reference, targets, removed: s.removed, anchors: s.anchors, resolutions: s.resolutions, shift: s.timeShift };
+      const input: RunInput = { reference, targets, removed: s.removed, anchors: s.anchors, resolutions: s.resolutions, shift: s.timeShift, scale: s.timeScale, cuts: s.timeCuts };
       set({ running: true });
       try {
         const run = await runInBackground(input);
@@ -557,22 +671,26 @@ export const useProject = create<ProjectState>((set, get) => {
       });
     },
 
-    async shiftAll(seconds, applied) {
-      const step = Math.round(seconds * 1000) / 1000;
+    shiftAll: (seconds, applied) => get().retimeAll(1, seconds, 'history.shift', applied),
+
+    retimeAll: (scale, seconds, label = 'history.sync', applied) => retime(scale, seconds, [], label, applied),
+
+    applyCuts: (scale, seconds, cuts, applied) => retime(scale, seconds, cuts, 'history.cuts', applied),
+
+    async restoreTimes() {
       const s = get();
       const reference = s.tracks.find((x) => x.id === s.referenceId);
-      if (!step || !reference || !s.run) return;
-      const timeShift = Math.round((s.timeShift + step) * 1000) / 1000;
-      s.remember('history.shift');
+      if (!reference || !s.run || (s.timeShift === 0 && s.timeScale === 1 && !s.timeCuts.length)) return;
+      s.remember('history.restoreTimes');
+      // Hand-made times go back out of their cut pieces, then through the inverse of scale × time + shift.
+      const marks = cutsOnTimeline(s.timeCuts, s.timeShift, s.timeScale);
+      const timing = shiftTiming(moveTimingBy(s.timing, (t) => -cutDeltaAt(marks, t)), -s.timeShift / s.timeScale, 1 / s.timeScale);
       set({ running: true });
       try {
-        // All languages share the grid, so they move together. The new result, the moved hand-made times and cut rows
-        // arrive in one update — no moment where half of the rows have moved.
         const run = await runInBackground({
-          reference, targets: s.tracks.filter((x) => x.id !== s.referenceId), removed: s.removed, anchors: s.anchors, resolutions: s.resolutions, shift: timeShift,
+          reference, targets: s.tracks.filter((x) => x.id !== s.referenceId), removed: s.removed, anchors: s.anchors, resolutions: s.resolutions,
         });
-        set((cur) => ({ run, running: false, stale: false, timeShift, timing: shiftTiming(cur.timing, step) }));
-        applied?.();
+        set({ run, running: false, stale: false, timeShift: 0, timeScale: 1, timeCuts: [], timing });
       } catch (error) {
         set({ running: false, notice: error instanceof Error ? error.message : String(error) });
       }
@@ -591,6 +709,11 @@ export const useProject = create<ProjectState>((set, get) => {
 
     setGlossary: (glossary) => set({ glossary }),
     setFilmNotes: (filmNotes) => set({ filmNotes }),
+    ignoreWord: (lang, word) => set((s) => {
+      const l = lang.split('-')[0], w = word.toLocaleLowerCase(l);
+      const list = s.spellIgnore[l] ?? [];
+      return list.includes(w) ? {} : { spellIgnore: { ...s.spellIgnore, [l]: [...list, w] } };
+    }),
     setQa: (patch) => set((s) => ({ qa: { ...s.qa, ...patch } })),
     select: (key) => set({ selectedKey: key }),
     setTab: (tab) => set({ tab }),
@@ -613,11 +736,6 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined;
 useProject.subscribe((s) => {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    const data: ProjectData = {
-      tracks: s.tracks, referenceId: s.referenceId, removed: s.removed, anchors: s.anchors, resolutions: s.resolutions,
-      edits: s.edits, machine: s.machine, notes: s.notes, timing: s.timing, timeShift: s.timeShift, glossary: s.glossary, filmNotes: s.filmNotes, qa: s.qa,
-      look: s.look, order: s.order, exportEncoding: s.exportEncoding, exportFiles: s.exportFiles, rtlMarks: s.rtlMarks, baseName: s.baseName,
-    };
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(data)); } catch { /* quota exceeded or storage disabled */ }
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(projectDataOf(s))); } catch { /* quota exceeded or storage disabled */ }
   }, 600);
 });

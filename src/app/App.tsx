@@ -1,17 +1,22 @@
 import { useEffect, useRef, useState, useTransition } from 'react';
 import { AlignScreen } from '@features/align/AlignScreen';
 import { DisputesDialog } from '@features/disputes/DisputesDialog';
+import { EmbeddedDialog } from '@features/embedded/EmbeddedDialog';
 import { ExportScreen } from '@features/export/ExportScreen';
 import { FixAllDialog } from '@features/fixAll/FixAllDialog';
 import { HoverTranslate } from '@features/hoverTranslate/HoverTranslate';
 import { ImportScreen } from '@features/import/ImportScreen';
+import { ProjectMenu } from '@features/project/ProjectMenu';
 import { useProject, type Tab } from '@features/project/store';
 import { QualityScreen } from '@features/quality/QualityScreen';
+import { startSpelling } from '@features/spelling/store';
 import { JobIndicator } from '@features/translate/JobIndicator';
 import { TranslateScreen } from '@features/translate/TranslateScreen';
+import { BurnIndicator } from '@features/video/BurnCard';
 import { WatchScreen } from '@features/watch/WatchScreen';
 import { useI18n, useT } from '@shared/i18n';
 import { Button, Icon } from '@shared/ui';
+import { ConfirmHost } from '@shared/ui/Confirm';
 import s from './App.module.css';
 import { applySavedTheme, currentTheme, toggleTheme } from './theme';
 import { loadDevFiles } from './devLoad';
@@ -98,6 +103,7 @@ export function App() {
 
   // A saved project is aligned again on start (fast, and the result is not stored).
   useEffect(() => {
+    startSpelling();
     void loadDevFiles().then(() => {
       const st = useProject.getState();
       if (st.tracks.length >= 2 && !st.run) void st.alignAll();
@@ -121,7 +127,9 @@ export function App() {
           ))}
         </nav>
         <div className="grow" />
+        <ProjectMenu />
         <JobIndicator />
+        <BurnIndicator />
         <div className={s.history}>
           <Button variant="ghost" iconOnly icon="undo" disabled={!lastDone} title={`${undoTitle} (Ctrl+Z)`} aria-label={undoTitle} onClick={() => void useProject.getState().undo()} />
           <Button variant="ghost" iconOnly icon="redo" disabled={!lastUndone} title={`${redoTitle} (Ctrl+Y)`} aria-label={redoTitle} onClick={() => void useProject.getState().redo()} />
@@ -149,7 +157,9 @@ export function App() {
       {toast && <div className={s.toast} role="status">{toast}</div>}
       <DisputesDialog />
       <FixAllDialog />
+      <EmbeddedDialog />
       <HoverTranslate />
+      <ConfirmHost />
     </div>
   );
 }

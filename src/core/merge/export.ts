@@ -3,7 +3,7 @@
  * a merged SRT with all languages in one cue, and ASS with a style per language.
  */
 import type { Unit } from '../align/pair';
-import { isDialogueLine, stripTags } from '../formats/tags';
+import { isDialogueLine, normalizeTags, stripTags } from '../formats/tags';
 import type { Cue } from '../model/types';
 import type { GridRow } from './grid';
 
@@ -62,17 +62,50 @@ const assTime = (s: number) => {
   const h = Math.floor(cs / 360000), m = Math.floor(cs / 6000) % 60, sec = Math.floor(cs / 100) % 60;
   return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(cs % 100).padStart(2, '0')}`;
 };
-const assText = (text: string) => text.replace(/<i>/gi, '{\\i1}').replace(/<\/i>/gi, '{\\i0}').replace(/<[^>]+>/g, '').replace(/\n/g, '\\N');
+/**
+ * Subtitle text → ASS text: italics, bold, underline and strike-out become override tags, other tags go,
+ * line breaks become \N. Braces of the text itself would hide it in ASS ("{laughs}" is a comment there): they become
+ * round brackets; position marks like {\an8} stay.
+ */
+export function assText(text: string): string {
+  return normalizeTags(text)
+    .split(/(\{\\[^{}]*\})/)
+    .map((part, i) => (i % 2 ? part : part
+      .replace(/\{/g, '(').replace(/\}/g, ')')
+      .replace(/<(\/?)([ibus])>/gi, (_, close: string, name: string) => `{\\${name.toLowerCase()}${close ? 0 : 1}}`)
+      .replace(/<[^>]+>/g, '')))
+    .join('')
+    .replace(/\r?\n/g, '\\N');
+}
 /** ASS colours are &HBBGGRR. */
 const assColour = (hex: string) => `&H00${hex.slice(5, 7)}${hex.slice(3, 5)}${hex.slice(1, 3)}`.toUpperCase();
 
+/** The picture subtitles are drawn on (burning into a video); without it the file suits any 16:9 player. */
+export interface AssCanvas {
+  width: number;
+  height: number;
+  /** Pixel shape of the video, 1 — square: letters are made narrower so the player's stretch makes them right. */
+  sar?: number;
+  /** Text size, 1 — the usual one (as in the "Просмотр" tab at 100 %). */
+  size?: number;
+}
+
+const round2 = (n: number) => String(+n.toFixed(2));
+
 /** ASS file: one style per track, the first track on top in the "split" look, others stacked at the bottom. */
-export function toAss(rows: readonly GridRow[], order: readonly string[], look: MergedLook, textOf: TextOf, title = 'SubConstructor'): string {
+export function toAss(rows: readonly GridRow[], order: readonly string[], look: MergedLook, textOf: TextOf, title = 'SubConstructor', canvas?: AssCanvas): string {
+  const width = canvas?.width ?? 1920, height = canvas?.height ?? 1080;
+  // Everything is sized from the height, as players size subtitles; 58 at 1080 is 5.4 % of the picture.
+  const k = height / 1080, size = canvas?.size ?? 1;
+  const scaleX = Math.round(100 / (canvas?.sar || 1));
+  // Burned in: the direction of each line is found from its letters (−1, libass); a file keeps the usual 1.
+  const encoding = canvas ? -1 : 1;
   const colours = order.map((_, i) => (look === 'accent' && i > 0 ? YELLOW : '#ffffff'));
-  const sizes = order.map((_, i) => (look === 'accent' && i > 0 ? 50 : 58));
+  const sizes = order.map((_, i) => Math.round((look === 'accent' && i > 0 ? 50 : 58) * k * size));
+  const side = Math.round(width / 32), top = Math.round(40 * k), bottom = Math.round(50 * k);
   const styles = order.map((_, i) => {
-    const top = look === 'split' && i === 0;
-    return `Style: T${i + 1},Arial,${sizes[i]},${assColour(colours[i])},&H000000FF,&H00000000,&H7F000000,0,0,0,0,100,100,0,0,1,3,1,${top ? 8 : 2},60,60,${top ? 40 : 50},1`;
+    const up = look === 'split' && i === 0;
+    return `Style: T${i + 1},Arial,${sizes[i]},${assColour(colours[i])},&H000000FF,&H00000000,&H7F000000,0,0,0,0,${scaleX},100,0,0,1,${round2(3 * k * size)},${round2(k * size)},${up ? 8 : 2},${side},${side},${up ? top : bottom},${encoding}`;
   });
   const events: string[] = [];
   for (const row of rows) {
@@ -87,7 +120,7 @@ export function toAss(rows: readonly GridRow[], order: readonly string[], look: 
     }
   }
   return [
-    '[Script Info]', `Title: ${stripTags(title)}`, 'ScriptType: v4.00+', 'PlayResX: 1920', 'PlayResY: 1080', 'WrapStyle: 0', 'ScaledBorderAndShadow: yes', '',
+    '[Script Info]', `Title: ${stripTags(title)}`, 'ScriptType: v4.00+', `PlayResX: ${width}`, `PlayResY: ${height}`, 'WrapStyle: 0', 'ScaledBorderAndShadow: yes', '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
     ...styles, '',

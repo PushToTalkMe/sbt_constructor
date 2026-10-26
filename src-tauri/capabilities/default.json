@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Window permissions: requests to a model server the user configured, native save dialogs, writing the files the user picked in them, full screen for watching a video",
+  "description": "Window permissions: requests to a model server the user configured, native open/save dialogs, reading and writing the files the user picked in them (project files, subtitles), full screen for watching a video",
   "windows": [
     "main"
   ],
@@ -19,6 +19,7 @@
     "dialog:allow-open",
     "dialog:allow-save",
     "fs:allow-write-file",
+    "fs:allow-read-file",
     "core:window:allow-set-fullscreen"
   ]
 }

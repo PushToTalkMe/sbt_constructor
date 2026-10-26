@@ -1,6 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { formatShortTime } from '@core/formats';
 import { stripTags } from '@core/formats/tags';
+import { plainText } from '@core/text/layout';
+import { replaceWord } from '@core/text/spelling';
+import { SpellCard } from '@features/spelling/SpellCard';
+import { loadSuggestions, useSpellCheck, useSpelling, type SpellCheck } from '@features/spelling/store';
+import { proofread, useJob } from '@features/translate/jobs';
+import { useLlm, usesModelServer } from '@features/translate/providers';
 import type { GridRow } from '@core/merge/grid';
 import { checkQuality, fixAll, ISSUE_KINDS, issueFixSet, SEVERITY, type Issue, type IssueKind, type QaInput } from '@core/quality/check';
 import { useFixAll } from '@features/fixAll/FixAllDialog';
@@ -12,6 +18,35 @@ import { Button, Chip, Icon, LangBadge, uiClass } from '@shared/ui';
 import s from './QualityScreen.module.css';
 
 const PAGE = 150;
+
+/** The dictionary's suggestions for the suspected words of one line: a click puts one in; or the word is right. */
+function TypoFixes({ spell, trackId, rowKey, text }: { spell: SpellCheck; trackId: string; rowKey: string; text: string }) {
+  const t = useT();
+  const lang = spell.langOf(trackId)!;
+  const tokens = [...new Map(text.split('\n').flatMap((l) => spell.line(trackId, plainText(l))).map((tk) => [tk.key, tk])).values()];
+  const suggestions = useSpelling((x) => x.suggestions[lang.split('-')[0]]);
+  const keys = tokens.map((tk) => tk.key).join('|');
+  useEffect(() => { void loadSuggestions(lang, keys.split('|').filter(Boolean)); }, [lang, keys]);
+  const st = useProject.getState();
+  return (
+    <div className={s.typos} onClick={(e) => e.stopPropagation()}>
+      {tokens.map((tk) => (
+        <div key={tk.key} className={s.typo}>
+          <span className={s.typoWord}>{tk.word}</span>
+          <Icon name="arrowRight" size={12} />
+          {!suggestions?.[tk.key]
+            ? <span className="faint">{t('spell.lookingShort')}</span>
+            : suggestions[tk.key].length
+              ? suggestions[tk.key].slice(0, 4).map((sug) => (
+                <Button key={sug} size="sm" variant="soft" onClick={() => st.editText(trackId, rowKey, replaceWord(text, tk.word, sug))}>{sug}</Button>
+              ))
+              : <span className="faint">{t('spell.none')}</span>}
+          <Button size="sm" variant="ghost" icon="plus" title={t('spell.ignoreHint')} onClick={() => st.ignoreWord(lang, tk.key)}>{t('spell.ignoreShort')}</Button>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /**
  * Quality check of what will be exported. Issues are grouped by kind; most have an automatic fix
@@ -28,7 +63,10 @@ export function QualityScreen() {
   const [selected, setSelected] = useState<Issue | null>(null);
   const [shown, setShown] = useState(PAGE);
 
-  const input: QaInput = useMemo(() => ({ rows, tracks, textOf, settings: qa, glossary }), [rows, tracks, textOf, qa, glossary]);
+  const spell = useSpellCheck();
+  const jobBusy = useJob((j) => j.running);
+  const model = usesModelServer(useLlm());
+  const input: QaInput = useMemo(() => ({ rows, tracks, textOf, settings: qa, glossary, typos: spell?.words }), [rows, tracks, textOf, qa, glossary, spell]);
   const all = useMemo(() => (run ? checkQuality(input) : []), [run, input]);
   const issues = useMemo(() => all.filter((i) => trackFilter === 'all' || !i.trackId || i.trackId === trackFilter), [all, trackFilter]);
   const byKind = useMemo(() => {
@@ -112,6 +150,7 @@ export function QualityScreen() {
             </button>
           ))}
           {!kinds.length && <p className={s.allGood}><Icon name="checkCircle" />{t('quality.none')}</p>}
+          <SpellCard />
         </nav>
 
         <section className={s.list}>
@@ -125,6 +164,16 @@ export function QualityScreen() {
                 <Button variant="soft" icon="wand" onClick={() => applyKinds([current])}>{t('quality.fixGroup', { n: list.filter((i) => i.fix).length })}</Button>
               )}
               {current === 'missing' && <Button variant="soft" icon="sparkles" onClick={() => st.setTab('translate')}>{t('quality.translate')}</Button>}
+              {current === 'spelling' && (
+                <div className={s.headActions}>
+                  <Button variant="soft" icon="sparkles" disabled={!model || jobBusy} title={model ? undefined : t('proof.needModel')} onClick={() => void proofread(true)}>
+                    {t('proof.suspects', { n: list.length })}
+                  </Button>
+                  <Button variant="ghost" icon="sparkles" disabled={!model || jobBusy} title={model ? t('proof.allHint') : t('proof.needModel')} onClick={() => void proofread(false)}>
+                    {t('proof.all')}
+                  </Button>
+                </div>
+              )}
             </div>
           )}
           {list.slice(0, shown).map((i) => {
@@ -141,7 +190,7 @@ export function QualityScreen() {
                   <span className="mono">{formatShortTime(row.start)}</span>
                   {track && <LangBadge lang={track.lang} color={colors[track.id]} />}
                   {i.info && Object.keys(i.info).length > 0 && <span className={s.msg}>{t(`quality.msg.${i.kind}`, i.info)}</span>}
-                  {!i.fix && i.kind !== 'missing' && i.kind !== 'glossary' && <Chip>{t('quality.manual')}</Chip>}
+                  {!i.fix && i.kind !== 'missing' && i.kind !== 'glossary' && i.kind !== 'spelling' && <Chip>{t('quality.manual')}</Chip>}
                 </div>
                 {track && text && (
                   <div className={s.texts} dir={track.dir}>
@@ -169,6 +218,7 @@ export function QualityScreen() {
                     {formatShortTime(row.start)}–{formatShortTime(row.end)} <Icon name="arrowRight" size={13} /> <b>{formatShortTime(i.fix.start)}–{formatShortTime(i.fix.end)}</b>
                   </div>
                 )}
+                {i.kind === 'spelling' && track && spell && <TypoFixes spell={spell} trackId={track.id} rowKey={row.key} text={text} />}
                 <div className={s.itemActions}>
                   {i.fix && <Button size="sm" variant="primary" onClick={(e) => { e.stopPropagation(); applyIssue(i); }}>{t('quality.fix')}</Button>}
                   <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); show(i.rowKey); }}>{t('quality.show')}</Button>

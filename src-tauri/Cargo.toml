@@ -28,7 +28,13 @@ tauri-plugin-http = "2"
 # Native "Save as" / "Choose folder" dialogs and writing the chosen files.
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
+# Installing FFmpeg from inside the app: unpacking the downloaded archive and checking its SHA-256 (src/video.rs).
+zip = { version = "9.1.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+sha2 = "0.10"
+# A pause before trying a download again (Tauri runs on tokio already).
+tokio = { version = "1", features = ["time"] }
 
-# Graphics memory and installed RAM for the model advice on the "Перевод" screen (already used by Tauri itself).
+# Graphics memory and installed RAM for the model advice on the "Перевод" screen (already used by Tauri itself);
+# free disk space before writing a film; a job object that ends FFmpeg together with the app.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dxgi", "Win32_System_SystemInformation"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dxgi", "Win32_System_SystemInformation", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_Security"] }

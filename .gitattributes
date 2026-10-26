@@ -1,0 +1,4 @@
+# Windows batch files need CRLF line endings, shell scripts LF — whatever the cloning system's settings.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.sh text eol=lf

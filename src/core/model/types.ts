@@ -10,7 +10,7 @@ export interface Cue {
 }
 
 export type Direction = 'ltr' | 'rtl';
-export type SubtitleFormat = 'srt' | 'vtt';
+export type SubtitleFormat = 'srt' | 'vtt' | 'ass';
 
 export interface Track {
   id: string;

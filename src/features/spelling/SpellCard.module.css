@@ -1,0 +1,8 @@
+.card { display: flex; flex-direction: column; gap: 8px; padding: 12px; margin-top: 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); font-size: 12.5px; }
+.head { display: flex; align-items: center; gap: 8px; color: var(--accent); }
+.head b { color: var(--fg); font-size: 13px; }
+.card > p { font-size: 12px; }
+.lang { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.ready { display: inline-flex; align-items: center; gap: 4px; color: var(--ok); }
+.note { display: flex; align-items: flex-start; gap: 6px; color: var(--faint); }
+.note svg { margin-top: 1px; }

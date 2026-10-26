@@ -3,6 +3,7 @@ import type { MergedLook } from '@core/merge/export';
 import { Stage } from '@features/preview/Stage';
 import { colorIndex, defaultPreviewRow, useRows, useTextOf } from '@features/project/selectors';
 import { useProject, type ExportFiles } from '@features/project/store';
+import { BurnCard } from '@features/video/BurnCard';
 import { saveFiles } from '@platform/files';
 import { useT } from '@shared/i18n';
 import { Button, Icon, LangBadge, uiClass } from '@shared/ui';
@@ -66,6 +67,7 @@ export function ExportScreen() {
           <Button variant="soft" icon="film" onClick={() => st.setTab('watch')}>{t('export.watch')}</Button>
         </div>
         <div className={s.frame}><Stage parts={framedParts} look={look} time={previewRow?.start} /></div>
+        <BurnCard />
       </section>
       <aside className={s.panel}>
         <div className={uiClass.label}>{t('export.look')}</div>

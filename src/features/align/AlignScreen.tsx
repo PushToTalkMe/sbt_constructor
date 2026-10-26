@@ -4,7 +4,10 @@ import { checkQuality, fixAll, issueFixSet, type IssueKind } from '@core/quality
 import { useFixAll } from '@features/fixAll/FixAllDialog';
 import { colorIndex, defaultPreviewRow, editKey, makeTextOf, useRows } from '@features/project/selectors';
 import { useProject } from '@features/project/store';
+import { loadSuggestions, useSpellCheck, useSpelling } from '@features/spelling/store';
 import { translateCell, useJob } from '@features/translate/jobs';
+import { plainText } from '@core/text/layout';
+import { replaceWord } from '@core/text/spelling';
 import { translate, useI18n, useT } from '@shared/i18n';
 import { Button, Chip, Icon } from '@shared/ui';
 import s from './AlignScreen.module.css';
@@ -44,7 +47,17 @@ export function AlignScreen() {
   /** Rows marked red, in film order: for the overview strip and "go to the next cause". */
   const causeRows = useMemo(() => rows.filter((r) => causes.byRow.has(r.key)), [rows, causes]);
   // Quality errors and warnings, computed from deferred inputs so typing and scrolling never wait for the check.
-  const qaInput = useDeferredValue(useMemo(() => ({ rows, tracks, textOf, settings: st.qa, glossary: st.glossary }), [rows, tracks, textOf, st.qa, st.glossary]));
+  const spell = useSpellCheck();
+  const suggestions = useSpelling((x) => x.suggestions);
+  const qaInput = useDeferredValue(useMemo(() => ({ rows, tracks, textOf, settings: st.qa, glossary: st.glossary, typos: spell?.words }), [rows, tracks, textOf, st.qa, st.glossary, spell]));
+  // The dictionary's suggestions for the words underlined in the cell the menu is open on.
+  useEffect(() => {
+    if (!menu || !spell) return;
+    const lang = spell.langOf(menu.target.trackId);
+    if (!lang) return;
+    const text = makeTextOf(useProject.getState().referenceId, useProject.getState().edits)(menu.target.row, menu.target.trackId);
+    void loadSuggestions(lang, text.split('\n').flatMap((l) => spell.line(menu.target.trackId, plainText(l)).map((tk) => tk.key)));
+  }, [menu, spell]);
   const issues = useMemo(() => (run ? checkQuality(qaInput) : []), [run, qaInput]);
   const qa = useMemo(() => qaByRow(issues), [issues]);
   const qaCount = useMemo(() => [...qa.values()].reduce((n, m) => n + m.row.length + Object.values(m.cells).reduce((k, l) => k + l.length, 0), 0), [qa]);
@@ -136,6 +149,22 @@ export function AlignScreen() {
         },
       });
     }
+    // Possible typos: the dictionary's best suggestions, or "the word is right" (it goes into the project's dictionary).
+    const lang = spell?.langOf(trackId);
+    if (spell && lang) {
+      const text = textOf(row, trackId);
+      const typos = [...new Map(text.split('\n').flatMap((l) => spell.line(trackId, plainText(l))).map((tk) => [tk.key, tk])).values()].slice(0, 3);
+      for (const tk of typos) {
+        const list = suggestions[lang.split('-')[0]]?.[tk.key];
+        items.push('sep');
+        if (!list) items.push({ icon: 'refresh', label: t('spell.looking', { word: tk.word }), onClick: () => undefined });
+        for (const sug of (list ?? []).slice(0, 3)) {
+          items.push({ icon: 'check', label: t('spell.replace', { word: tk.word, to: sug }), onClick: () => st.editText(trackId, row.key, replaceWord(text, tk.word, sug)) });
+        }
+        if (list && !list.length) items.push({ icon: 'alert', label: t('spell.noSuggestions', { word: tk.word }), onClick: () => undefined });
+        items.push({ icon: 'plus', label: t('spell.ignore', { word: tk.word }), onClick: () => st.ignoreWord(lang, tk.key) });
+      }
+    }
     items.push('sep', { icon: 'edit', label: t('menu.edit'), hint: '2×', onClick: () => setEditing({ rowKey: row.key, trackId }) });
     if (!jobBusy) items.push({ icon: 'sparkles', label: t('menu.translate'), onClick: () => void translateCell(row, trackId) });
     if (machine[key]) items.push({ icon: 'check', label: t('menu.accept'), onClick: () => st.editText(trackId, row.key, textOf(row, trackId)) });
@@ -160,9 +189,11 @@ export function AlignScreen() {
           {own > 0 && <Chip>{t('align.own', { n: own })}</Chip>}
           {unchecked > 0 && <Chip tone="accent" icon="sparkles" title={t('translate.machine')}>{t('align.unchecked', { n: unchecked })}</Chip>}
           {qaCount > 0 && <Chip tone="warn" icon="alert" onClick={() => st.setTab('quality')} title={t('align.issuesHint')}>{t('align.issues', { n: qaCount })}</Chip>}
-          {st.timeShift !== 0 && (
+          {(st.timeShift !== 0 || st.timeScale !== 1 || st.timeCuts.length > 0) && (
             <Chip icon="clock" onClick={() => st.setTab('watch')} title={t('align.shiftedHint')}>
-              {t('align.shifted', { n: `${st.timeShift > 0 ? '+' : '−'}${Math.abs(st.timeShift).toLocaleString(lang, { maximumFractionDigits: 2 })}` })}
+              {st.timeScale !== 1 && `×${st.timeScale.toLocaleString(lang, { maximumFractionDigits: 5 })} `}
+              {t('align.shifted', { n: `${st.timeShift >= 0 ? '+' : '−'}${Math.abs(st.timeShift).toLocaleString(lang, { maximumFractionDigits: 2 })}` })}
+              {st.timeCuts.length > 0 && ` · ${t('align.cuts', { n: st.timeCuts.length })}`}
             </Chip>
           )}
         </div>

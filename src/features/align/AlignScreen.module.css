@@ -52,6 +52,8 @@
 .qaError { color: var(--bad); }
 .qaWarnInline { color: var(--warn); }
 .line { display: block; }
+/* A word the spelling dictionary suspects. */
+.typo { text-decoration: underline wavy var(--bad); text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-skip-ink: none; }
 .unit { display: block; border-radius: 4px; }
 .unit:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
 .unitId { font: 600 9.5px var(--mono); color: var(--faint); margin: 0 6px; }

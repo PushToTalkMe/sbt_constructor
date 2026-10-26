@@ -47,6 +47,11 @@
 .timing { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .timing b { color: var(--fg); }
 .itemActions { display: flex; gap: 6px; }
+.headActions { display: flex; flex-direction: column; gap: 4px; align-items: stretch; flex: none; }
+.typos { display: flex; flex-direction: column; gap: 4px; }
+.typo { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; }
+.typo > svg { color: var(--faint); }
+.typoWord { text-decoration: underline wavy var(--bad); text-decoration-thickness: 1px; text-underline-offset: 3px; font-weight: 600; unicode-bidi: plaintext; }
 
 .side { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-left: 1px solid var(--line); background: var(--surface); overflow: auto; }
 .side > * { flex-shrink: 0; }

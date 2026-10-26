@@ -2,6 +2,8 @@ import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
 import { stripTags } from '@core/formats/tags';
 import type { MergedLook } from '@core/merge/export';
 import type { GridRow } from '@core/merge/grid';
+import { useEmbedded } from '@features/embedded/EmbeddedDialog';
+import { AudioSyncCard } from './AudioSyncCard';
 import { SubtitleLayer, type StageLine } from '@features/preview/Stage';
 import { colorIndex, useRows, useTextOf } from '@features/project/selectors';
 import { useProject } from '@features/project/store';
@@ -53,6 +55,8 @@ export function WatchScreen() {
   const order = useProject((st) => st.order);
   const look = useProject((st) => st.look);
   const timeShift = useProject((st) => st.timeShift);
+  const timeScale = useProject((st) => st.timeScale);
+  const timeCuts = useProject((st) => st.timeCuts);
   const aligning = useProject((st) => st.running);
   const rows = useRows();
   const textOf = useTextOf();
@@ -94,6 +98,12 @@ export function WatchScreen() {
     });
     project.showToast(t('watch.shifted', { n: seconds(n) }));
   };
+  /** Back to the times of the files: the shift, the speed change and the cuts are undone. */
+  const restoreTimes = async () => {
+    const project = useProject.getState();
+    await project.restoreTimes();
+    project.showToast(t('watch.restored'));
+  };
   const nearby = current < 0 ? shown.slice(0, 8).map((row, k) => ({ row, i: k })) : shown.slice(Math.max(0, current - 3), current + 9).map((row, k) => ({ row, i: Math.max(0, current - 3) + k }));
   const currentRow = shown[current];
 
@@ -115,6 +125,8 @@ export function WatchScreen() {
             <Icon name="film" />
             <span className="ell grow" title={name}>{name}</span>
             <span className="faint">{megabytes(size)}</span>
+            <Button size="sm" variant="ghost" iconOnly icon="subs" title={t('watch.embedded')} aria-label={t('watch.embedded')}
+              onClick={() => { const f = useWatch.getState().file; if (f) useEmbedded.getState().show(f); }} />
             <Button size="sm" variant="ghost" iconOnly icon="upload" title={t('watch.other')} aria-label={t('watch.other')} onClick={() => void pickFiles(VIDEO_ACCEPT, false).then(openVideo)} />
             <Button size="sm" variant="ghost" iconOnly icon="x" title={t('watch.close')} aria-label={t('watch.close')} onClick={() => useWatch.getState().close()} />
           </div>
@@ -176,14 +188,21 @@ export function WatchScreen() {
             {offset ? t('watch.apply', { n: seconds(offset) }) : t('watch.applyIdle')}
           </Button>
           <small className="muted">{t('watch.applyNote')}</small>
-          {timeShift !== 0 && (
+          {(timeShift !== 0 || timeScale !== 1 || timeCuts.length > 0) && (
             <div className={s.applied}>
               <Icon name="checkCircle" size={14} />
-              <span className="grow">{t('watch.applied', { n: seconds(timeShift) })}</span>
-              <Button size="sm" variant="ghost" icon="undo" disabled={aligning} onClick={() => void apply(-timeShift, false)}>{t('watch.unshift')}</Button>
+              <span className="grow">
+                {timeScale !== 1
+                  ? t('watch.appliedScale', { k: timeScale.toLocaleString(lang, { maximumFractionDigits: 5 }), n: seconds(timeShift) })
+                  : t('watch.applied', { n: seconds(timeShift) })}
+                {timeCuts.length > 0 && ` ${t('watch.appliedCuts', { n: timeCuts.length })}`}
+              </span>
+              <Button size="sm" variant="ghost" icon="undo" disabled={aligning} onClick={() => void restoreTimes()}>{t('watch.unshift')}</Button>
             </div>
           )}
         </div>
+
+        <AudioSyncCard />
 
         {url && (
           <div className={s.field}>

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { checkQuality } from '@core/quality/check';
 import { useRows, useTextOf } from '@features/project/selectors';
 import { useProject } from '@features/project/store';
-import { missingCount, reviewableRows, reviewMeaning, translateAllMissing, useJob } from '@features/translate/jobs';
+import { missingCount, proofCount, proofread, reviewableRows, reviewMeaning, translateAllMissing, useJob } from '@features/translate/jobs';
 import { useLlm, usesModelServer } from '@features/translate/providers';
 import { useT } from '@shared/i18n';
 import { Button, Icon } from '@shared/ui';
@@ -27,7 +27,9 @@ export function FixAllDialog() {
  * After the fixes: missing lines translated, then the meaning check — one job after another, each its own undo step.
  * New text may be too long or too fast, so the automatic fixes run once more inside the same step.
  */
-async function runJobs(fill: boolean, review: boolean) {
+async function runJobs(proof: boolean, fill: boolean, review: boolean) {
+  // Typos first: missing lines are then translated from a clean reference.
+  if (proof && (await proofread(false))) useProject.getState().polishQuality();
   if (fill && (await translateAllMissing())) useProject.getState().polishQuality();
   if (review && (await reviewMeaning())) useProject.getState().polishQuality();
 }
@@ -57,17 +59,18 @@ function Dialog() {
       fixes: run ? checkQuality({ rows, tracks, textOf, settings: qa, glossary }).filter((i) => i.fix).length : 0,
       missing: missingCount(),
       review: reviewableRows(),
+      proof: proofCount(false),
     };
   }, [run, rows, tracks, textOf, qa, glossary]);
 
   // Missing lines: the built-in translator works without a server; another engine needs its server address.
   const builtin = llm.kind === 'builtin';
   const canTranslate = builtin || model;
-  const [what, setWhat] = useState({ credits: true, disputes: true, quality: true, missing: true, review: model });
+  const [what, setWhat] = useState({ credits: true, disputes: true, quality: true, proof: model, missing: true, review: model });
   const [busy, setBusy] = useState(false);
   const toggle = (k: keyof typeof what) => setWhat((w) => ({ ...w, [k]: !w[k] }));
   const fill = what.missing && canTranslate && counts.missing > 0;
-  const nothing = !((what.credits && counts.credits) || (what.disputes && counts.disputes) || (what.quality && counts.fixes) || fill || (what.review && model));
+  const nothing = !((what.credits && counts.credits) || (what.disputes && counts.disputes) || (what.quality && counts.fixes) || fill || (what.review && model) || (what.proof && model));
 
   const go = async () => {
     setBusy(true);
@@ -75,10 +78,12 @@ function Dialog() {
     const report = await st.fixEverything({ credits: what.credits, disputes: what.disputes, quality: what.quality });
     setOpen(false);
     if (report.credits || report.disputes || report.fixes) st.showToast(t('fixAll.done', { credits: report.credits, disputes: report.disputes, fixes: report.fixes }));
-    void runJobs(fill, what.review && model);
+    void runJobs(what.proof && model, fill, what.review && model);
   };
 
   const minutes = Math.max(1, Math.round((counts.review / 10) * 8 / 60));
+  // About 6 s for a request of 25 lines.
+  const proofMinutes = Math.max(1, Math.round((counts.proof / 25) * 6 / 60));
   const item = (k: keyof typeof what, title: string, note: string, n: number | null, disabled = false, examples: readonly string[] = []) => (
     <label className={s.item} aria-disabled={disabled || undefined}>
       <input type="checkbox" checked={what[k] && !disabled} disabled={disabled} onChange={() => toggle(k)} />
@@ -108,6 +113,7 @@ function Dialog() {
           {item('credits', t('fixAll.credits'), t('fixAll.creditsNote'), counts.credits, false, counts.ads)}
           {item('disputes', t('fixAll.disputes'), t('fixAll.disputesNote'), counts.disputes)}
           {item('quality', t('fixAll.quality'), t('fixAll.qualityNote'), counts.fixes)}
+          {item('proof', t('fixAll.proof'), model ? t('fixAll.proofNote', { min: proofMinutes, model: llm.model }) : t('fixAll.proofNoModel'), model ? counts.proof : null, !model || jobBusy)}
           {item('missing', t('fixAll.missing'),
             !canTranslate ? t('fixAll.missingNoEngine') : builtin ? t('fixAll.missingBuiltin') : t('fixAll.missingModel', { model: llm.model }),
             counts.missing, !canTranslate || jobBusy || !counts.missing)}

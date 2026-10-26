@@ -13,11 +13,12 @@ let started = false;
 
 export async function loadDevFiles(): Promise<void> {
   if (!import.meta.env.DEV || started) return;
-  (window as unknown as { __sc: unknown }).__sc = { useProject, useLlm, useI18n, useJob };
+  started = true; // React's StrictMode runs effects twice in development
+  const [burn, tools, audio] = await Promise.all([import('@features/video/burn'), import('@features/video/tools'), import('@features/watch/audioSync')]);
+  (window as unknown as { __sc: unknown }).__sc = { useProject, useLlm, useI18n, useJob, burn, tools, audio };
   const params = new URLSearchParams(location.search);
   const param = params.get('load');
   if (!param) return;
-  started = true; // React's StrictMode runs effects twice in development
   const files: File[] = [];
   for (const url of param.split(',')) {
     const res = await fetch(url);
@@ -26,7 +27,7 @@ export async function loadDevFiles(): Promise<void> {
   }
   const st = useProject.getState();
   st.tracks.forEach((tr) => st.removeTrack(tr.id));
-  useProject.setState({ edits: {}, machine: {}, notes: {}, timing: {}, timeShift: 0, glossary: [], filmNotes: '' });
+  useProject.setState({ edits: {}, machine: {}, notes: {}, timing: {}, timeShift: 0, timeScale: 1, glossary: [], filmNotes: '' });
   await useProject.getState().addFiles(files);
   if (useProject.getState().tracks.length >= 2) await useProject.getState().alignAll();
   useProject.setState({ past: [], future: [] });

@@ -8,6 +8,8 @@ import type { GridRow } from '@core/merge/grid';
 export interface WatchState {
   /** Object URL of the open video: it plays straight from the disk, nothing is copied or uploaded. */
   url: string | null;
+  /** The video itself (its built-in subtitles can be taken out). */
+  file: File | null;
   name: string;
   size: number;
   /** Where the video was when the screen was left. */
@@ -27,6 +29,7 @@ export interface WatchState {
 
 export const useWatch = create<WatchState>((set, get) => ({
   url: null,
+  file: null,
   name: '',
   size: 0,
   time: 0,
@@ -37,12 +40,12 @@ export const useWatch = create<WatchState>((set, get) => ({
   open(file) {
     const old = get().url;
     if (old) URL.revokeObjectURL(old);
-    set({ url: URL.createObjectURL(file), name: file.name, size: file.size, time: 0 });
+    set({ url: URL.createObjectURL(file), file, name: file.name, size: file.size, time: 0 });
   },
   close() {
     const old = get().url;
     if (old) URL.revokeObjectURL(old);
-    set({ url: null, name: '', size: 0, time: 0 });
+    set({ url: null, file: null, name: '', size: 0, time: 0 });
   },
   set: (patch) => set(patch),
 }));

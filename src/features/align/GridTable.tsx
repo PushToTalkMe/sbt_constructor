@@ -1,13 +1,15 @@
-import { memo, useEffect, useImperativeHandle, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type Ref, type RefObject } from 'react';
+import { memo, useEffect, useImperativeHandle, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { Unit } from '@core/align/pair';
 import { formatEditTime, formatShortTime, parseEditTime } from '@core/formats';
-import { stripTags } from '@core/formats/tags';
+import { styledLines } from '@core/formats/tags';
 import { splitParent, splitRoot, type GridRow } from '@core/merge/grid';
 import type { Track } from '@core/model/types';
 import { useT } from '@shared/i18n';
 import { Icon, LangBadge } from '@shared/ui';
 import { SEVERITY, type Issue } from '@core/quality/check';
+import type { SpellToken } from '@core/text/spelling';
+import { useSpellCheck, type SpellCheck } from '@features/spelling/store';
 import s from './AlignScreen.module.css';
 import type { RowCauses } from './causeText';
 import { describeIssues, type RowQa } from './qaMarks';
@@ -48,6 +50,30 @@ interface TableProps {
 }
 
 const lines = (text: string) => text.split('\n');
+
+/** A visible line with its possible typos underlined. */
+function marked(line: string, typos: readonly SpellToken[], hint: string) {
+  if (!typos.length) return line;
+  const out: ReactNode[] = [];
+  let at = 0;
+  for (const tk of typos) {
+    out.push(line.slice(at, tk.start), <span key={tk.start} className={s.typo} title={hint}>{tk.word}</span>);
+    at = tk.end;
+  }
+  out.push(line.slice(at));
+  return out;
+}
+
+/**
+ * Subtitle text as the viewer sees it: italics shown as italics, every other mark hidden;
+ * words the spelling dictionary suspects are underlined.
+ */
+function Shown({ text, typos }: { text: string; typos?: (line: string) => SpellToken[] }) {
+  const t = useT();
+  return styledLines(text).map((l, i) => (
+    <span key={i} className={s.line} style={l.italic ? { fontStyle: 'italic' } : undefined}>{typos ? marked(l.text, typos(l.text), t('spell.underline')) : l.text}</span>
+  ));
+}
 
 function Gutter({ units, disputed, cause }: { units: Unit[]; disputed: boolean; cause?: string }) {
   if (!units.length) return <span className={s.none}>—</span>;
@@ -121,12 +147,15 @@ interface RowProps extends Omit<TableProps, 'rows' | 'selectedKey' | 'editing' |
   index: number;
   top: number;
   measure: (el: HTMLElement | null) => void;
+  /** Possible typos (null without a loaded dictionary). */
+  spell: SpellCheck | null;
 }
 
 const Row = memo(function Row(props: RowProps) {
-  const { row, reference, targets, colors, disputed, textOf, selected, onSelect, onMenu, onEdit, onTime, editingTrack, setEditingTime, setEditing, editingTime, timeEdited, edited, machine, causes, qa, machineNotes, index, top, measure } = props;
+  const { row, reference, targets, colors, disputed, textOf, selected, onSelect, onMenu, onEdit, onTime, editingTrack, setEditingTime, setEditing, editingTime, timeEdited, edited, machine, causes, qa, machineNotes, index, top, measure, spell } = props;
   const causeCells = causes ? Object.values(causes.cells) : [];
   const t = useT();
+  const typosOf = (trackId: string) => (spell?.langOf(trackId) ? (line: string) => spell.line(trackId, line) : undefined);
   /** Small mark of quality errors/warnings in a cell (or the time cell); the list is in its tooltip. */
   const qaMark = (issues: readonly Issue[] | undefined) => issues?.length
     ? <span className={issues.some((i) => SEVERITY[i.kind] === 'error') ? `${s.qaMark} ${s.qaError}` : s.qaMark} title={describeIssues(issues, t)}><Icon name="alert" size={12} /></span>
@@ -172,7 +201,7 @@ const Row = memo(function Row(props: RowProps) {
         {editingTrack === reference.id
           ? <Editor initial={refText} dir={reference.dir} onDone={(v) => { setEditing(null); if (v !== null) onEdit(row, reference.id, v); }} />
           : row.ref || refText
-            ? <><span data-tr-lang={reference.lang} data-tr-text={refText}>{lines(refText).map((l, i) => <span key={i} className={s.line}>{stripTags(l)}</span>)}</span>{edited.has(reference.id) && mark(reference.id)}</>
+            ? <><span data-tr-lang={reference.lang} data-tr-text={refText}><Shown text={refText} typos={typosOf(reference.id)} /></span>{edited.has(reference.id) && mark(reference.id)}</>
             : <span className={s.empty}>{t('align.ownRow')}</span>}
       </div>
       {targets.map((tr) => {
@@ -190,11 +219,11 @@ const Row = memo(function Row(props: RowProps) {
             {editingTrack === tr.id
               ? <Editor initial={text} dir={tr.dir} onDone={(v) => { setEditing(null); if (v !== null) onEdit(row, tr.id, v); }} />
               : isEdited
-                ? <><span data-tr-lang={tr.lang} data-tr-text={text}>{lines(text).map((l, i) => <span key={i} className={s.line}>{stripTags(l)}</span>)}</span>{mark(tr.id)}</>
+                ? <><span data-tr-lang={tr.lang} data-tr-text={text}><Shown text={text} typos={typosOf(tr.id)} /></span>{mark(tr.id)}</>
                 : units.length
                   ? units.map((u, i) => (
                     <span key={i} className={s.unit} data-tr-lang={tr.lang} data-tr-text={u.text} onContextMenu={(e) => menu(e, tr.id, u.cueId)}>
-                      {lines(u.text).map((l, j) => <span key={j} className={s.line}>{stripTags(l)}</span>)}
+                      <Shown text={u.text} typos={typosOf(tr.id)} />
                       <small dir="ltr" className={s.unitId}>#{u.cueId}{u.line !== undefined ? `·${u.line + 1}` : ''}</small>
                     </span>
                   ))
@@ -215,7 +244,7 @@ const Row = memo(function Row(props: RowProps) {
   );
 }, (a, b) => a.row === b.row && a.selected === b.selected && a.editingTrack === b.editingTrack && a.editingTime === b.editingTime
   && a.timeEdited === b.timeEdited && a.signature === b.signature && a.targets === b.targets && a.causes === b.causes
-  && a.qa === b.qa && a.top === b.top && a.index === b.index);
+  && a.qa === b.qa && a.top === b.top && a.index === b.index && a.spell === b.spell);
 
 /** What the screen can ask the table to do (it only renders the rows on screen, so rows are reached by key). */
 export interface GridHandle {
@@ -249,7 +278,8 @@ export function GridTable({ scroller, handle, onScroll, busy, ...props }: TableP
 }) {
   const t = useT();
   const { rows, reference, targets, selectedKey, editing, editedKeys, machineKeys, timedKeys, editingTime, textOf, causes, qa, notes } = props;
-  const columns = `56px 84px minmax(0, 1fr) ${targets.map(() => '38px minmax(0, 1fr)').join(' ')} 34px`;
+  const spell = useSpellCheck();
+  const columns =`56px 84px minmax(0, 1fr) ${targets.map(() => '38px minmax(0, 1fr)').join(' ')} 34px`;
   const ids = [reference.id, ...targets.map((x) => x.id)];
   const targetIds = targets.map((x) => x.id);
   const indexOf = useMemo(() => new Map(rows.map((r, i) => [r.key, i])), [rows]);
@@ -303,6 +333,7 @@ export function GridTable({ scroller, handle, onScroll, busy, ...props }: TableP
               index={item.index}
               top={item.start - HEAD_HEIGHT}
               measure={virtual.measureElement}
+              spell={spell}
               selected={row.key === selectedKey}
               editingTrack={editing?.rowKey === row.key ? editing.trackId : null}
               editingTime={editingTime === row.key}

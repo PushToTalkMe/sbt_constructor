@@ -14,7 +14,9 @@ import { toPersianLetters } from '@core/text/letters';
 import { translateTasks, type BatchResult, type TranslatedLine, type TranslateTask } from '@core/translate/batch';
 import { glossaryPairs } from '@core/translate/glossary';
 import { buildNotesMessages, estimateTokens, filmText, notesFromAnswer, type ContextLine } from '@core/translate/prompt';
+import { buildProofMessages, parseProof, type ProofLine } from '@core/translate/proofread';
 import { buildReviewMessages, CONTINUES, parseReview, type ReviewRow } from '@core/translate/review';
+import { spellCheckNow } from '@features/spelling/store';
 import { translateTasksOffline } from '@features/offlineTranslator/engine';
 import { editKey, makeTextOf } from '@features/project/selectors';
 import { newId, useProject } from '@features/project/store';
@@ -368,6 +370,78 @@ export function reviewMeaning(): Promise<boolean> {
     }
     return t('review.done', { n: indexed.length - skipped, fixed, filled }) + (skipped ? ` ${t('review.skipped', { n: skipped })}` : '');
   }, 'history.review');
+}
+
+// ---------------------------------------------------------------- proofreading
+
+const PROOF_BATCH = 25;
+
+/**
+ * Lines to proofread: spoken lines of every track (the reference too), with the words its dictionary does not know;
+ * only the lines with such words when `onlySuspects`.
+ */
+function proofPlan(onlySuspects: boolean) {
+  const { s, rows, textOf } = projectView();
+  const spell = spellCheckNow();
+  const at = filmPosition(rows);
+  const plan = s.tracks.map((track) => {
+    const lines: ProofLine[] = [];
+    for (const r of rows) {
+      const text = textOf(r, track.id);
+      if (!spoken(text, at(r.start))) continue;
+      const suspects = spell?.words(track.id, text) ?? [];
+      if (onlySuspects && !suspects.length) continue;
+      lines.push({ key: r.key, text, ...(suspects.length ? { suspects: [...new Set(suspects)] } : {}) });
+    }
+    return { track, lines };
+  }).filter((p) => p.lines.length);
+  return { s, plan, count: plan.reduce((n, p) => n + p.lines.length, 0) };
+}
+
+/** How many lines proofreading would send. */
+export const proofCount = (onlySuspects: boolean) => proofPlan(onlySuspects).count;
+
+/**
+ * The local model corrects spelling, typos, grammar and punctuation in every language, the reference included.
+ * Only corrections are taken (a rewritten line is skipped); changed lines are marked ✨ with the reason. One undo step.
+ */
+export function proofread(onlySuspects = false): Promise<boolean> {
+  const { s, plan, count } = proofPlan(onlySuspects);
+  if (!count) { s.showToast(t(onlySuspects ? 'proof.noSuspects' : 'proof.nothing')); return Promise.resolve(false); }
+  const llm = useLlm.getState();
+  if (llm.kind === 'builtin' || !usesModelServer(llm)) { s.notify(t('proof.needModel')); return Promise.resolve(false); }
+  return runJob(t('proof.job'), count, async (signal, progress) => {
+    let done = 0, fixed = 0, rejected = 0, skipped = 0;
+    for (const { track, lines } of plan) {
+      const names = [...new Set(useProject.getState().glossary.map((e) => e.terms[track.lang]?.trim()).filter((x): x is string => !!x))].slice(0, 80);
+      const maxLine = limitsFor(track.lang, s.qa).line;
+      for (let b = 0; b < lines.length; b += PROOF_BATCH) {
+        signal.throwIfAborted();
+        const batch = lines.slice(b, b + PROOF_BATCH);
+        const ask = async (part: ProofLine[]) => parseProof(
+          await chat(llm, buildProofMessages({ lang: track.lang, lines: part, names, explainIn: useI18n.getState().lang }), signal, true),
+          { lines: part }, maxLine,
+        );
+        // An answer that is not JSON: the batch is split once, what still fails stays unchecked.
+        let result = await ask(batch);
+        if (!result && batch.length > 1) {
+          const half = Math.ceil(batch.length / 2);
+          const [a, c] = [await ask(batch.slice(0, half)), await ask(batch.slice(half))];
+          if (!a) skipped += half;
+          if (!c) skipped += batch.length - half;
+          result = { fixes: [...(a?.fixes ?? []), ...(c?.fixes ?? [])], rejected: (a?.rejected ?? 0) + (c?.rejected ?? 0) };
+        } else if (!result) skipped += batch.length;
+        if (result) {
+          rejected += result.rejected;
+          fixed += result.fixes.length;
+          useProject.getState().applyTranslations(result.fixes.map((f) => ({ trackId: track.id, rowKey: f.key, text: tidy(f.fix, track.lang), note: f.why || t('proof.noteDefault') })));
+        }
+        done += batch.length;
+        progress(done);
+      }
+    }
+    return t('proof.done', { n: count - skipped, fixed }) + (rejected ? ` ${t('proof.rejected', { n: rejected })}` : '') + (skipped ? ` ${t('review.skipped', { n: skipped })}` : '');
+  }, 'history.proofread');
 }
 
 /**

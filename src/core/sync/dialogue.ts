@@ -2,6 +2,7 @@
  * Which cues carry spoken dialogue. On-screen captions, translator credits and sound notes
  * are timed arbitrarily by each translator, so they must not drive synchronisation.
  */
+import { normalizeTags } from '../formats/tags';
 
 /** Addresses and signature phrases: an ad wherever it is. */
 const STRONG_AD_RE = /(www\.|https?:\/\/|\.com\b|\.ru\b|\.ir\b|\.org\b|\.net\b|@[\w-]+\.\w+|subs?\s*by|translated\s+by|перевод\s+выполн|субтитры\s+(?:сделал|подготов))/i;
@@ -35,7 +36,8 @@ export function isRemovableCredit(text: string, position: number): boolean {
 
 /** True for cues that are not spoken lines: credits, captions in italics, "(sign)"-style notes, music. */
 export function isNonDialogue(text: string): boolean {
-  const plain = text.trim();
+  // "<\i>" is a closing tag too; "{\an8}" (position) is no bracketed note.
+  const plain = normalizeTags(text).replace(/\{\\[^{}]*\}/g, '').trim();
   if (!plain) return true;
   return isCredit(plain) || ITALIC_ONLY_RE.test(plain) || BRACKETED_RE.test(plain) || MUSIC_RE.test(plain);
 }

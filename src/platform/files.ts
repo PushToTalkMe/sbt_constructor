@@ -7,8 +7,10 @@
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 const isAndroid = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+/** The Windows app (not the browser, not the phone): it can run programs such as FFmpeg. */
+export const isDesktopApp = isTauri && !isAndroid;
 
-export const SUBTITLE_ACCEPT = '.srt,.vtt,.txt,.sub,text/plain';
+export const SUBTITLE_ACCEPT = '.srt,.vtt,.ass,.ssa,.txt,.sub,text/plain';
 
 export async function readFileBytes(file: File): Promise<Uint8Array> {
   return new Uint8Array(await file.arrayBuffer());
@@ -98,4 +100,95 @@ export async function saveFiles(items: readonly SaveItem[], title?: string): Pro
   for (const item of items) await writeFile(await join(dir, item.name), item.bytes);
   rememberDir(dir);
   return { kind: 'saved', count: items.length, where: dir };
+}
+
+// ---------------------------------------------------------------- one document saved again and again (a project)
+
+/** The browser's file pickers (Chrome, Edge on a desktop): a file chosen once can be written again without asking. */
+interface FileHandle {
+  name: string;
+  getFile(): Promise<File>;
+  createWritable(): Promise<{ write(data: BlobPart): Promise<void>; close(): Promise<void> }>;
+}
+type PickerTypes = Array<{ description: string; accept: Record<string, string[]> }>;
+interface PickerWindow {
+  showSaveFilePicker?(o: { suggestedName: string; types: PickerTypes }): Promise<FileHandle>;
+  showOpenFilePicker?(o: { types: PickerTypes; multiple: false }): Promise<FileHandle[]>;
+}
+const pickers = () => (isTauri ? {} : (window as unknown as PickerWindow));
+
+/** Where a document lives, to save it there again: a path in the app, a handle in the browser. */
+export interface DocumentPlace {
+  name: string;
+  path?: string;
+  handle?: FileHandle;
+}
+
+export type DocumentSave = { kind: 'saved'; place: DocumentPlace } | { kind: 'downloaded'; place: DocumentPlace } | { kind: 'cancelled' };
+
+const isAbort = (e: unknown) => e instanceof DOMException && e.name === 'AbortError';
+const baseOf = (path: string) => path.split(/[\\/]/).pop() || path;
+
+/**
+ * Saves one document. With a known place and `ask` false it is written over without a dialog (the Windows app,
+ * Chrome/Edge); otherwise a "Save as" dialog asks where. Other browsers download it.
+ */
+export async function saveDocument(item: SaveItem, place: DocumentPlace | null, ask: boolean, filter: { name: string; ext: string }): Promise<DocumentSave> {
+  if (isTauri) {
+    const [{ save }, { writeFile }] = await Promise.all([import('@tauri-apps/plugin-dialog'), import('@tauri-apps/plugin-fs')]);
+    if (!ask && place?.path) {
+      try {
+        await writeFile(place.path, item.bytes);
+        return { kind: 'saved', place };
+      } catch { /* the file was moved, or the app was restarted and may not write there without asking */ }
+    }
+    let defaultPath = place?.path ?? item.name;
+    if (!isAndroid && !place?.path) {
+      const startDir = lastDir();
+      if (startDir) defaultPath = await (await import('@tauri-apps/api/path')).join(startDir, item.name);
+    }
+    const path = await save({ defaultPath, filters: isAndroid ? undefined : [{ name: filter.name, extensions: [filter.ext] }] });
+    if (!path) return { kind: 'cancelled' };
+    await writeFile(path, item.bytes);
+    if (!isAndroid) rememberDir(await (await import('@tauri-apps/api/path')).dirname(path));
+    return { kind: 'saved', place: { name: isAndroid ? item.name : baseOf(path), path } };
+  }
+  const w = pickers();
+  if (w.showSaveFilePicker) {
+    try {
+      const handle = !ask && place?.handle ? place.handle
+        : await w.showSaveFilePicker({ suggestedName: place?.name ?? item.name, types: [{ description: filter.name, accept: { [item.mime]: [`.${filter.ext}`] } }] });
+      const out = await handle.createWritable();
+      await out.write(item.bytes as BlobPart);
+      await out.close();
+      return { kind: 'saved', place: { name: handle.name, handle } };
+    } catch (e) {
+      if (isAbort(e)) return { kind: 'cancelled' };
+      // Permission refused or the picker failed: fall back to a download.
+    }
+  }
+  download(item);
+  return { kind: 'downloaded', place: { name: item.name } };
+}
+
+/** Opens one document; in the Windows app and in Chrome/Edge its place is kept, to save over it later. */
+export async function openDocument(filter: { name: string; ext: string; accept: string }): Promise<{ bytes: Uint8Array; place: DocumentPlace } | null> {
+  if (isTauri && !isAndroid) {
+    const [{ open }, { readFile }] = await Promise.all([import('@tauri-apps/plugin-dialog'), import('@tauri-apps/plugin-fs')]);
+    const path = await open({ multiple: false, directory: false, defaultPath: lastDir(), filters: [{ name: filter.name, extensions: [filter.ext] }] });
+    if (typeof path !== 'string') return null;
+    return { bytes: await readFile(path), place: { name: baseOf(path), path } };
+  }
+  const w = pickers();
+  if (w.showOpenFilePicker) {
+    try {
+      const [handle] = await w.showOpenFilePicker({ multiple: false, types: [{ description: filter.name, accept: { 'application/json': [`.${filter.ext}`] } }] });
+      const file = await handle.getFile();
+      return { bytes: await readFileBytes(file), place: { name: file.name, handle } };
+    } catch (e) {
+      if (isAbort(e)) return null;
+    }
+  }
+  const [file] = await pickFiles(filter.accept, false);
+  return file ? { bytes: await readFileBytes(file), place: { name: file.name } } : null;
 }

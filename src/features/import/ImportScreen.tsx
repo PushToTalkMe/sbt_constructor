@@ -3,10 +3,43 @@ import { KNOWN_ENCODINGS, LANGUAGE_OPTIONS, languageName, nativeLanguageName } f
 import { MAX_TRACKS } from '@core/project';
 import { colorIndex } from '@features/project/selectors';
 import { useProject } from '@features/project/store';
-import { pickFiles } from '@platform/files';
-import { useI18n, useT } from '@shared/i18n';
+import { useEmbedded } from '@features/embedded/EmbeddedDialog';
+import { isProjectFile, openProject, PROJECT_EXT } from '@features/project/projectFile';
+import { isVideoFile, VIDEO_ACCEPT } from '@features/watch/store';
+import { pickFiles, SUBTITLE_ACCEPT } from '@platform/files';
+import { translate, useI18n, useT } from '@shared/i18n';
 import { Button, Chip, Icon, LangBadge, uiClass } from '@shared/ui';
 import s from './ImportScreen.module.css';
+
+/** Everything the drop zone takes: a project file opens, a video shows its built-in subtitles, the rest are subtitle files. */
+const ACCEPT = `${SUBTITLE_ACCEPT},.${PROJECT_EXT},.mkv,.mka,.mks,.webm,.mp4,.m4v,.mov,.sup,.idx`;
+
+/** A video, a Matroska file of subtitles only (.mks), or a Blu-ray subtitle file of pictures (.sup). */
+const isMedia = (f: File) => isVideoFile(f) || /\.(mks|mka|sup)$/i.test(f.name);
+
+const baseOf = (name: string) => name.replace(/\.[^.]+$/, '').toLowerCase();
+
+/** A DVD .sub of pictures (an MPEG program stream), not a text .sub (MicroDVD, SubViewer). */
+async function isPictureSub(f: File): Promise<boolean> {
+  if (!/\.sub$/i.test(f.name)) return false;
+  const head = new Uint8Array(await f.slice(0, 4).arrayBuffer());
+  return head[0] === 0 && head[1] === 0 && head[2] === 1 && head[3] === 0xba;
+}
+
+async function takeFiles(files: File[]) {
+  const project = files.find(isProjectFile);
+  if (project) { void openProject(project); return; }
+  // DVD subtitles: the .sub with the .idx of the same name.
+  const pictureSubs = (await Promise.all(files.map(async (f) => ((await isPictureSub(f)) ? f : null)))).filter((f): f is File => !!f);
+  const idxFiles = files.filter((f) => /\.idx$/i.test(f.name));
+  const dvd = pictureSubs[0];
+  const video = files.find(isMedia);
+  if (dvd) useEmbedded.getState().show(dvd, idxFiles.find((i) => baseOf(i.name) === baseOf(dvd.name)) ?? idxFiles[0]);
+  else if (video) useEmbedded.getState().show(video);
+  else if (idxFiles.length) useProject.getState().notify(translate(useI18n.getState().lang, 'files.idxAlone'));
+  const subtitles = files.filter((f) => !isMedia(f) && !isProjectFile(f) && !pictureSubs.includes(f) && !idxFiles.includes(f));
+  if (subtitles.length) void useProject.getState().addFiles(subtitles);
+}
 
 const duration = (sec: number) => {
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), x = Math.floor(sec % 60);
@@ -20,13 +53,13 @@ export function ImportScreen() {
   const referenceId = useProject((st) => st.referenceId);
   const running = useProject((st) => st.running);
   const raw = useProject((st) => st.raw);
-  const { addFiles, removeTrack, setReference, setEncoding, setLang, alignAll } = useProject.getState();
+  const { removeTrack, setReference, setEncoding, setLang, alignAll } = useProject.getState();
   const [over, setOver] = useState(false);
 
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
     setOver(false);
-    void addFiles(Array.from(e.dataTransfer.files));
+    void takeFiles(Array.from(e.dataTransfer.files));
   };
   const full = tracks.length >= MAX_TRACKS;
 
@@ -38,7 +71,7 @@ export function ImportScreen() {
           className={s.drop}
           data-over={over || undefined}
           disabled={full}
-          onClick={() => void pickFiles().then(addFiles)}
+          onClick={() => void pickFiles(ACCEPT).then(takeFiles)}
           onDragOver={(e) => { e.preventDefault(); setOver(true); }}
           onDragLeave={() => setOver(false)}
           onDrop={onDrop}
@@ -48,6 +81,11 @@ export function ImportScreen() {
           <span className="muted">{t('files.pick')}</span>
           <span className={s.formats}>{t('files.formats')}</span>
         </button>
+        <div className={s.card}>
+          <div className={s.cardHead}><Icon name="film" /><b>{t('files.videoTitle')}</b></div>
+          <p className="muted">{t('files.videoHint')}</p>
+          <Button variant="soft" size="sm" icon="film" onClick={() => void pickFiles(VIDEO_ACCEPT, false).then(takeFiles)}>{t('files.videoPick')}</Button>
+        </div>
         <div className={s.card}>
           <div className={s.cardHead}><Icon name="sparkles" /><b>{t('translate.title')}</b></div>
           <p className="muted">{t('translate.hint')}</p>
@@ -62,7 +100,10 @@ export function ImportScreen() {
           <p className="muted">{t('files.hint', { max: MAX_TRACKS })}</p>
         </div>
         {tracks.length === 0 ? (
-          <div className={s.empty}>{t('files.empty')}</div>
+          <div className={s.empty}>
+            <p>{t('files.empty')}</p>
+            <Button variant="soft" size="sm" icon="folderOpen" onClick={() => void openProject()}>{t('files.openProject')}</Button>
+          </div>
         ) : (
           <div className={s.tableWrap}>
             <table className={s.table}>

@@ -53,6 +53,26 @@
 }
 .applied > svg { color: var(--accent); flex: none; }
 .applied > span { flex: 1 1 200px; }
+
+/* Timing by the sound. */
+.syncResult { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); font-size: 12.5px; }
+.syncHead { display: flex; align-items: flex-start; gap: 8px; }
+.syncHead > svg { color: var(--accent); margin-top: 1px; flex: none; }
+.syncHead b { font-size: 13px; line-height: 1.35; }
+.syncWarn { display: flex; align-items: flex-start; gap: 6px; color: var(--warn); }
+.syncWarn svg { margin-top: 2px; flex: none; }
+.syncActions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 2px; }
+.syncProgress { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12.5px; }
+.syncBar { flex-basis: 100%; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.syncBar span { display: block; height: 100%; background: var(--accent); transition: width .15s; }
+.syncError { display: flex; align-items: center; gap: 6px; color: var(--bad); font-size: 12.5px; }
+.syncLink { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; border: 0; background: none; padding: 2px 0; color: var(--accent); font-size: 12.5px; cursor: pointer; text-align: left; }
+.syncLink:hover { text-decoration: underline; }
+.syncLink:disabled { color: var(--faint); cursor: default; text-decoration: none; }
+.syncLink svg { flex: none; }
+.cutList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.cutList li { display: flex; gap: 8px; align-items: baseline; }
+.cutList .mono { color: var(--muted); min-width: 52px; }
 .controls { display: flex; align-items: center; gap: 4px; padding: 6px 10px; background: #121212; color: #eee; }
 .ctl { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; color: #eee; flex: none; }
 .ctl:hover, .ctl:focus-visible { background: rgba(255, 255, 255, .12); outline: none; }

@@ -3,6 +3,7 @@
  * Each issue says what is wrong and, when it can be fixed automatically, how.
  * Timing fixes change the row for all languages at once — the grid is shared.
  */
+import { normalizeTags } from '../formats/tags';
 import type { TextOf } from '../merge/export';
 import { splitRoot, type GridRow } from '../merge/grid';
 import type { Direction, Track } from '../model/types';
@@ -26,19 +27,19 @@ export const DEFAULT_QA: QaSettings = { maxLineChars: 42, maxLines: 2, maxCps: 2
 
 export type IssueKind =
   | 'credits' | 'overlap' | 'tooShort' | 'cps' | 'lineLength' | 'tooManyLines'
-  | 'rtlOrder' | 'arabicLetters' | 'mixedAlphabets' | 'tags' | 'spaces' | 'glossary' | 'missing';
+  | 'rtlOrder' | 'arabicLetters' | 'mixedAlphabets' | 'tags' | 'spaces' | 'spelling' | 'glossary' | 'missing';
 
 export type Severity = 'error' | 'warn' | 'info';
 
 /** Display order, most serious first. */
 export const ISSUE_KINDS: readonly IssueKind[] = [
-  'credits', 'overlap', 'tooShort', 'cps', 'lineLength', 'tooManyLines', 'rtlOrder', 'arabicLetters', 'mixedAlphabets', 'tags', 'spaces', 'glossary', 'missing',
+  'credits', 'overlap', 'tooShort', 'cps', 'lineLength', 'tooManyLines', 'rtlOrder', 'arabicLetters', 'mixedAlphabets', 'tags', 'spaces', 'spelling', 'glossary', 'missing',
 ];
 
 export const SEVERITY: Readonly<Record<IssueKind, Severity>> = {
   credits: 'error', overlap: 'error',
   tooShort: 'warn', cps: 'warn', lineLength: 'warn', tooManyLines: 'warn', rtlOrder: 'warn', arabicLetters: 'warn', mixedAlphabets: 'warn', tags: 'warn',
-  spaces: 'info', glossary: 'info', missing: 'info',
+  spaces: 'info', spelling: 'info', glossary: 'info', missing: 'info',
 };
 
 export type Fix =
@@ -64,6 +65,8 @@ export interface QaInput {
   textOf: TextOf;
   settings: QaSettings;
   glossary?: readonly GlossaryEntry[];
+  /** Possible typos in a track's text (from its spelling dictionary); absent when no dictionary is loaded. */
+  typos?: (trackId: string, text: string) => readonly string[];
 }
 
 /** Gap kept between two subtitles when a timing is stretched (two frames). */
@@ -108,21 +111,6 @@ function removeCredits(text: string, position: number): string {
   return out.join('\n');
 }
 
-/** Drops closing tags that were never opened and closes the ones left open. */
-export function balanceTags(text: string): string {
-  const open: string[] = [];
-  let out = text.replace(/<(\/?)([ibu])>/gi, (tag, close: string, name: string) => {
-    const n = name.toLowerCase();
-    if (!close) { open.push(n); return tag; }
-    const at = open.lastIndexOf(n);
-    if (at < 0) return '';
-    open.splice(at, 1);
-    return tag;
-  });
-  while (open.length) out += `</${open.pop()}>`;
-  return out;
-}
-
 function tidySpaces(text: string, c: Cell): string {
   return text.split('\n').map((l) => {
     let x = l.replace(/[ \t ]{2,}/g, ' ').trim();
@@ -140,7 +128,7 @@ const TEXT_CHECKS: ReadonlyArray<{ kind: IssueKind; test: (text: string, c: Cell
   { kind: 'credits', test: (t, c) => (isRemovableCredit(plainText(t), c.position) ? {} : null), fix: (t, c) => removeCredits(t, c.position) },
   { kind: 'arabicLetters', test: (t, c) => (c.lang === 'fa' && hasArabicForms(t) ? {} : null), fix: toPersianLetters },
   { kind: 'mixedAlphabets', test: (t) => (hasMixedAlphabets(t) ? {} : null), fix: fixMixedAlphabets },
-  { kind: 'tags', test: (t) => (balanceTags(t) !== t ? {} : null), fix: (t) => balanceTags(t) },
+  { kind: 'tags', test: (t) => (normalizeTags(t) !== t ? {} : null), fix: (t) => normalizeTags(t) },
   { kind: 'spaces', test: (t, c) => (tidySpaces(t, c) !== t ? {} : null), fix: tidySpaces },
   {
     kind: 'rtlOrder',
@@ -339,6 +327,9 @@ export function checkQuality(input: QaInput): Issue[] {
       if (cps > limit + 0.05) {
         issues.push({ kind: 'cps', rowKey: row.key, trackId: track.id, info: { n: Math.round(cps * 10) / 10, max: Math.round(limit * 10) / 10 }, fix: stretch(i, readingLength(text) / limit) });
       }
+      // A dictionary only suggests: the fix is the user's or the model's ("Fix typos with the model").
+      const typos = input.typos?.(track.id, text);
+      if (typos?.length) issues.push({ kind: 'spelling', rowKey: row.key, trackId: track.id, info: { words: [...new Set(typos)].join(', ') } });
       for (const entry of glossary) {
         const want = entry.terms[track.lang]?.trim();
         if (!want || hasTerm(text, want)) continue;
