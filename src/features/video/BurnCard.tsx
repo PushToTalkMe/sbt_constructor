@@ -1,16 +1,22 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { languageName } from '@core/encoding';
 import { isWebAudio, type FilmAudio } from '@core/video/probe';
-import { progressOf, type BurnQuality, type VideoEncoder } from '@core/video/burn';
+import {
+  AUDIO_RATES, bitsPerPixel, canHalveRate, estimateSize, MIN_BPP, outputFps, pictureRateFor, progressOf, QUALITY_LEVELS,
+  reencodesSound, RF_MAX, RF_MIN, samplePlan, type BurnPlan, type EncodeSpeed, type VideoCodec, type VideoEncoder,
+} from '@core/video/burn';
 import { useProject } from '@features/project/store';
 import { useWatch } from '@features/watch/store';
 import { revealFile, videoToolsAvailable } from '@platform/videoTools';
 import { useI18n, useT, type MessageKey } from '@shared/i18n';
 import { Button, Icon, Segmented, uiClass } from '@shared/ui';
 import { ask } from '@shared/ui/Confirm';
-import { burnCopiesPicture, cancelBurn, chooseFilm, defaultSubs, makeMainAudio, openFilm, startBurn, toggleAudio, useBurn } from './burn';
+import {
+  burnCopiesPicture, cancelBurn, chooseFilm, currentPlan, defaultSubs, encodersFor, makeMainAudio, measuredRate, measureKey,
+  measureSize, openFilm, setCodec, setCompression, setEncoder, startBurn, toggleAudio, useBurn,
+} from './burn';
 import { filmPathFor } from './filmPath';
-import { formatBytes, formatDuration } from './format';
+import { formatBytes, formatDuration, formatRate } from './format';
 import { checkVideoTools, toolsReady, useVideoTools } from './tools';
 import { VideoToolsLine, VideoToolsOffer } from './VideoToolsCard';
 import s from './video.module.css';
@@ -84,7 +90,14 @@ function BurnBody() {
   };
 
   const v = film?.video;
-  const encoders = ENCODER_ORDER.filter((e) => tools?.encoders.includes(e));
+  const plan = currentPlan(b);
+  const key = measureKey(plan);
+  // The expected size is measured shortly after the settings stop changing.
+  useEffect(() => {
+    if (!key || b.phase === 'running' || b.phase === 'probing') return;
+    const timer = setTimeout(() => void measureSize(), 700);
+    return () => clearTimeout(timer);
+  }, [key, b.phase]);
 
   return (
     <div className={s.body}>
@@ -159,28 +172,21 @@ function BurnBody() {
             ) : <small className="muted">{t('burn.noAudioInFilm')}</small>}
             {b.audio.length > 1 && <small className="muted">{t('burn.audioSeveral')}</small>}
             {film.audio.length > 0 && !b.audio.length && <small className="muted">{t('burn.noAudio')}</small>}
+            {plan && reencodesSound(plan) && (
+              <label className={s.inline}>
+                <span>{t('burn.audioRate')}</span>
+                <select className={uiClass.select} value={b.compression.audioRate} disabled={busy} onChange={(e) => setCompression({ audioRate: Number(e.target.value) })}>
+                  {AUDIO_RATES.map((r) => <option key={r} value={r}>{t(r === 160_000 ? 'burn.audioRate.handbrake' : 'burn.audioRate.option', { n: r / 1000 })}</option>)}
+                </select>
+              </label>
+            )}
           </div>
 
           {copy ? (
             <p className={s.note}><Icon name="checkCircle" size={14} />{t('burn.copyNote')}</p>
-          ) : (
-            <>
-              <div className={s.row}>
-                <span className={uiClass.label}>{t('burn.quality')}</span>
-                <Segmented<BurnQuality> value={b.quality} label={t('burn.quality')} onChange={(quality) => b.set({ quality })}
-                  options={[{ value: 'original', label: t('burn.quality.original') }, { value: 'compact', label: t('burn.quality.compact') }]} />
-                <small className="muted">{t(`burn.quality.${b.quality}Note` as MessageKey)}</small>
-              </div>
-              {encoders.length > 1 && (
-                <div className={s.row}>
-                  <span className={uiClass.label}>{t('burn.encoder')}</span>
-                  <Segmented<VideoEncoder> value={b.encoder ?? encoders[0]} label={t('burn.encoder')} onChange={(encoder) => b.set({ encoder })}
-                    options={encoders.map((e) => ({ value: e, label: t(`burn.encoder.${e}` as MessageKey) }))} />
-                  <small className="muted">{t(b.encoder === 'x264' ? 'burn.encoder.cpuNote' : 'burn.encoder.gpuNote')}</small>
-                </div>
-              )}
-            </>
-          )}
+          ) : plan && <CompressionControls plan={plan} busy={busy} />}
+
+          {plan && b.phase !== 'running' && <ExpectedSize plan={plan} />}
 
           {b.phase === 'running' ? <Running /> : (
             <div className={s.actions}>
@@ -218,20 +224,199 @@ function burnError(code: string, t: ReturnType<typeof useT>): string {
   return t('burn.err.failed', { error: code.split('\n').slice(-3).join(' ') });
 }
 
+const GIB = 1024 ** 3;
+const SPEEDS: EncodeSpeed[] = ['fast', 'medium', 'slow'];
+
+/** What the RF number means for the eye. */
+const rfNote = (rf: number): MessageKey =>
+  rf <= 19 ? 'burn.rf.best' : rf <= 23 ? 'burn.rf.good' : rf <= 26 ? 'burn.rf.compact' : rf <= 29 ? 'burn.rf.small' : 'burn.rf.tiny';
+
+/** How hard the picture is compressed, as in HandBrake: a quality or a file size; format, encoder speed, frame rate. */
+function CompressionControls({ plan, busy }: { plan: BurnPlan; busy: boolean }) {
+  const t = useT();
+  const lang = useI18n((x) => x.lang);
+  const tools = useVideoTools((x) => x.status);
+  const c = plan.compression;
+  const film = plan.film;
+  const sized = c.targetSize !== undefined;
+  const encoders = ENCODER_ORDER.filter((e) => encodersFor(c.codec).includes(e));
+  const fps = (n: number) => n.toLocaleString(lang, { maximumFractionDigits: 2 });
+
+  const toSize = () => {
+    // Start from what the chosen quality gives when that is smaller than the source, else from half the source;
+    // rounded to 0.05 GB (0.1 GB from 2 GB up).
+    const measured = measuredRate(plan);
+    const expected = measured !== undefined ? estimateSize(plan, measured).bytes : undefined;
+    const gb = (expected !== undefined && expected < film.size * 0.95 ? expected : film.size / 2) / GIB;
+    const step = gb < 2 ? 0.05 : 0.1;
+    setCompression({ targetSize: Math.max(step, Math.round(gb / step) * step) * GIB });
+  };
+
+  return (
+    <fieldset className={s.fieldset} disabled={busy}>
+      <div className={s.row}>
+        <span className={uiClass.label}>{t('burn.compress')}</span>
+        <Segmented<'quality' | 'size'> value={sized ? 'size' : 'quality'} label={t('burn.compress')}
+          onChange={(m) => (m === 'size' ? toSize() : setCompression({ targetSize: undefined }))}
+          options={[{ value: 'quality', label: t('burn.mode.quality') }, { value: 'size', label: t('burn.mode.size') }]} />
+      </div>
+
+      {sized ? <TargetSize plan={plan} /> : (
+        <div className={s.row}>
+          <Segmented<string> value={String(c.rf)} label={t('burn.quality')} onChange={(v) => setCompression({ rf: Number(v) })}
+            options={QUALITY_LEVELS.map((l) => ({ value: String(l.rf), label: t(`burn.level.${l.id}` as MessageKey) }))} />
+          <div className={s.rf}>
+            <small className="muted">{t('burn.rf.better')}</small>
+            <input type="range" min={RF_MIN} max={RF_MAX} step={1} value={c.rf} aria-label={t('burn.rf', { n: c.rf })}
+              onChange={(e) => setCompression({ rf: Number(e.target.value) })} />
+            <small className="muted">{t('burn.rf.smaller')}</small>
+            <b>{t('burn.rf', { n: c.rf })}</b>
+          </div>
+          <small className="muted">{t(rfNote(c.rf))}</small>
+        </div>
+      )}
+
+      {!!tools?.hevc.length && (
+        <div className={s.row}>
+          <span className={uiClass.label}>{t('burn.codec')}</span>
+          <Segmented<VideoCodec> value={c.codec} label={t('burn.codec')} onChange={setCodec}
+            options={[{ value: 'h264', label: t('burn.codec.h264') }, { value: 'h265', label: t('burn.codec.h265') }]} />
+          <small className="muted">{t(c.codec === 'h264' ? 'burn.codec.h264Note' : plan.encoder === 'x264' ? 'burn.codec.h265CpuNote' : 'burn.codec.h265Note')}</small>
+        </div>
+      )}
+
+      <div className={s.row}>
+        <span className={uiClass.label}>{t('burn.preset')}</span>
+        <Segmented<EncodeSpeed> value={c.speed} label={t('burn.preset')} onChange={(speed) => setCompression({ speed })}
+          options={SPEEDS.map((x) => ({ value: x, label: t(`burn.preset.${x}` as MessageKey) }))} />
+        <small className="muted">{t(`burn.preset.${c.speed}Note` as MessageKey)}</small>
+      </div>
+
+      {encoders.length > 1 && (
+        <div className={s.row}>
+          <span className={uiClass.label}>{t('burn.encoder')}</span>
+          <Segmented<VideoEncoder> value={plan.encoder} label={t('burn.encoder')} onChange={setEncoder}
+            options={encoders.map((e) => ({ value: e, label: t(`burn.encoder.${e}` as MessageKey) }))} />
+          <small className="muted">{t(plan.encoder === 'x264' ? 'burn.encoder.cpuNote' : 'burn.encoder.gpuNote')}</small>
+        </div>
+      )}
+
+      {canHalveRate(film) && (
+        <div className={s.row}>
+          <label className={s.inline}>
+            <input type="checkbox" checked={c.halfRate} onChange={(e) => setCompression({ halfRate: e.target.checked })} />
+            <span>{t('burn.halfRate', { from: fps(film.video!.fps), to: fps(film.video!.fps / 2) })}</span>
+          </label>
+          <small className="muted">{t('burn.halfRateNote')}</small>
+        </div>
+      )}
+    </fieldset>
+  );
+}
+
+/** "Размер файла": the size to hit, with what it means for the picture. */
+function TargetSize({ plan }: { plan: BurnPlan }) {
+  const t = useT();
+  const lang = useI18n((x) => x.lang);
+  const target = plan.compression.targetSize ?? 0;
+  const shown = (n: number) => (n / GIB).toLocaleString(lang, { maximumFractionDigits: 2 });
+  const [text, setText] = useState(() => shown(target));
+  // Changed from outside (another film): the field follows.
+  useEffect(() => { setText((cur) => (Math.abs(parse(cur) * GIB - target) > 1e6 ? shown(target) : cur)); }, [target]);
+  const rate = pictureRateFor(plan, target);
+  const bpp = bitsPerPixel(plan, rate);
+  const film = plan.film;
+  return (
+    <div className={s.row}>
+      <div className={s.inline}>
+        <input className={`${uiClass.input} ${s.sizeField}`} inputMode="decimal" value={text} aria-label={t('burn.mode.size')}
+          onChange={(e) => {
+            setText(e.target.value);
+            const n = parse(e.target.value);
+            if (n > 0) setCompression({ targetSize: n * GIB });
+          }} />
+        <span>{t('burn.target.unit')}</span>
+        <small className="muted">{t('burn.target.source', { size: formatBytes(film.size, lang, t) })}</small>
+      </div>
+      {rate <= 0 ? <p className={s.warn}><Icon name="alert" size={14} />{t('burn.target.tooSmall')}</p>
+        : bpp < MIN_BPP[plan.compression.codec] ? <p className={s.warn}><Icon name="alert" size={14} />{t('burn.target.low')}</p>
+        : target > film.size ? <p className={s.note}><Icon name="alertCircle" size={14} />{t('burn.target.bigger')}</p>
+        : null}
+      <small className="muted">{t(plan.encoder === 'x264' ? 'burn.target.twoPass' : 'burn.target.gpu')}</small>
+    </div>
+  );
+}
+
+/** "1,5" or "1.5" → 1.5; nonsense → 0. */
+function parse(text: string): number {
+  const n = Number(text.replace(',', '.').replace(/[^\d.]/g, ''));
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** The new file's expected size: measured on pieces of the film, the size asked for, or the copied picture. */
+function ExpectedSize({ plan }: { plan: BurnPlan }) {
+  const t = useT();
+  const lang = useI18n((x) => x.lang);
+  const measure = useBurn((x) => x.measure);
+  const key = measureKey(plan);
+  const m = key && measure?.key === key ? measure : null;
+  const known = m?.phase === 'done' ? m.rate : measuredRate(plan);
+  const est = estimateSize(plan, known);
+  const bytes = (n: number) => formatBytes(n, lang, t);
+  const rate = (n: number) => formatRate(n, lang, t);
+  const busy = !!key && known === undefined && m?.phase !== 'failed';
+  const change = plan.film.size > 0 ? est.bytes / plan.film.size - 1 : 0;
+  const detail = est.how === 'measured' ? t('burn.est.measured', { n: samplePlan(plan).starts.length })
+    : est.how === 'target' ? t('burn.est.target')
+    : est.how === 'copy' ? t('burn.est.copy')
+    : t('burn.est.guess');
+  return (
+    <div className={s.size} aria-live="polite">
+      <span className={s.sizeLabel}>{t('burn.est.title')}</span>
+      {busy ? (
+        <div className={s.sizeMain}>
+          <b>{t('burn.est.measuring')}</b>
+          <span className="muted">{m ? t('burn.est.pieces', { done: m.done, total: m.total }) : ''}</span>
+          <div className={s.bar}><span style={{ width: `${m ? Math.round((m.done / m.total) * 100) : 0}%` }} /></div>
+        </div>
+      ) : (
+        <>
+          <div className={s.sizeMain}>
+            <b className={s.sizeValue}>≈ {bytes(est.bytes)}</b>
+            {Math.abs(change) >= 0.01 && (
+              <span className={change < 0 ? s.smaller : s.bigger}>
+                {t(change < 0 ? 'burn.est.smaller' : 'burn.est.bigger', { n: Math.round(Math.abs(change) * 100), size: bytes(plan.film.size) })}
+              </span>
+            )}
+          </div>
+          <small className="muted">
+            {t('burn.est.rates', { picture: rate(est.picture), sound: est.sound ? rate(est.sound) : t('burn.est.noSound') })}
+            {plan.compression.halfRate && est.how !== 'copy' && outputFps(plan) !== plan.film.video?.fps ? ` · ${t('burn.fps', { n: outputFps(plan).toLocaleString(lang, { maximumFractionDigits: 2 }) })}` : ''}
+            {' · '}{detail}
+          </small>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** Progress of the running job: share, time left, speed, expected size. */
 function Running() {
   const t = useT();
   const lang = useI18n((x) => x.lang);
   const b = useBurn();
   const p = b.progress;
-  const { share, left, finalSize } = p && b.film ? progressOf(p, b.film.duration) : { share: 0, left: undefined, finalSize: undefined };
+  const elapsed = (Date.now() - b.startedAt) / 1000;
+  const { share, left, finalSize } = p && b.film ? progressOf(p, b.film.duration, elapsed) : { share: 0, left: undefined, finalSize: undefined };
   const finishing = share >= 0.999;
+  const passes = p?.passes ?? 1;
   return (
     <div className={s.progress} role="status">
       <span className="grow">
         {!p ? t('burn.starting')
           : finishing ? t('burn.finishing')
           : [
+            passes > 1 ? t('burn.pass', { n: (p.pass ?? 0) + 1, of: passes }) : '',
             `${Math.floor(share * 100)} %`,
             left !== undefined ? t('burn.left', { time: formatDuration(left, t) }) : '',
             p.fps ? t('burn.speed', { fps: Math.round(p.fps), x: p.speed.toLocaleString(lang, { maximumFractionDigits: 1 }) }) : '',

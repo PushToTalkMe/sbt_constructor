@@ -10,7 +10,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { toAss } from '../src/core/merge/export';
 import type { GridRow } from '../src/core/merge/grid';
-import { burnArgs, SUBTITLE_FILE, type BurnPlan } from '../src/core/video/burn';
+import { burnPasses, DEFAULT_COMPRESSION, sampleArgs, SUBTITLE_FILE, type BurnPlan } from '../src/core/video/burn';
 import { parseProbe } from '../src/core/video/probe';
 
 const hasFfmpeg = spawnSync('ffmpeg', ['-hide_banner', '-version']).status === 0 && spawnSync('ffprobe', ['-version']).status === 0;
@@ -27,13 +27,16 @@ const frame = (file: string, at: number, w: number, h: number) =>
 const row = (start: number, end: number, text: string) => ({ key: `r${start}`, start, end, text } as unknown as GridRow);
 const textOf = (r: GridRow) => (r as unknown as { text: string }).text;
 
-/** Runs the plan like the app does: FFmpeg in a folder with subs.ass, writing `out`. */
+const NULL_SINK = process.platform === 'win32' ? 'NUL' : '/dev/null';
+
+/** Runs the plan like the app does: FFmpeg in a folder with subs.ass, every pass, the last one writing `out`. */
 function burn(input: string, out: string, rows: GridRow[] | null, over: Partial<BurnPlan> = {}) {
   const film = parseProbe(probeJson(input));
   if (rows) fs.writeFileSync(path.join(dir, SUBTITLE_FILE), toAss(rows, ['x'], 'stack', textOf, 'test', { width: film.video!.width, height: film.video!.height, sar: film.video!.sar }));
-  const plan: BurnPlan = { input, film, audio: film.audio.length ? [0] : [], subtitles: !!rows, quality: 'original', encoder: 'x264', canTonemap: true, ...over };
-  ffmpeg(['-nostdin', ...burnArgs(plan), out]);
-  return { film, out: parseProbe(probeJson(out)), bytes: fs.readFileSync(path.join(dir, out)) };
+  const plan: BurnPlan = { input, film, audio: film.audio.length ? [0] : [], subtitles: !!rows, compression: { ...DEFAULT_COMPRESSION, rf: 18 }, encoder: 'x264', canTonemap: true, ...over };
+  const passes = burnPasses(plan);
+  passes.forEach((args, i) => ffmpeg(['-nostdin', ...args, i === passes.length - 1 ? out : NULL_SINK]));
+  return { film, out: parseProbe(probeJson(out)), bytes: fs.readFileSync(path.join(dir, out)), passes: passes.length };
 }
 
 describe.skipIf(!hasFfmpeg)('burning with FFmpeg', () => {
@@ -80,6 +83,38 @@ describe.skipIf(!hasFfmpeg)('burning with FFmpeg', () => {
     const { film, out } = burn('hdr.mkv', 'hdr.mp4', [row(0, 1, 'HDR')]);
     expect(film.video).toMatchObject({ codec: 'hevc', hdr: 'pq', bitDepth: 10 });
     expect(out.video).toMatchObject({ codec: 'h264', hdr: null, bitDepth: 8, webReady: true });
+  });
+
+  it('hits a file size in two passes on the processor', () => {
+    ffmpeg(['-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=25:d=8,noise=alls=12:allf=t', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '10', '-pix_fmt', 'yuv420p', 'sized.mkv']);
+    const target = 700_000;
+    const { bytes, passes } = burn('sized.mkv', 'sized.mp4', [row(1, 6, 'Размер')], { compression: { ...DEFAULT_COMPRESSION, targetSize: target } });
+    expect(passes).toBe(2);
+    expect(Math.abs(bytes.length / target - 1)).toBeLessThan(0.1);
+  });
+
+  it('writes H.265 marked for Apple players, halves 50 fps', () => {
+    ffmpeg(['-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=50:d=2', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', 'fifty.mkv']);
+    const { out } = burn('fifty.mkv', 'fifty.mp4', [row(0, 1, 'H.265')], { compression: { ...DEFAULT_COMPRESSION, codec: 'h265', halfRate: true, speed: 'fast' } });
+    expect(out.video).toMatchObject({ codec: 'hevc', width: 320, height: 180 });
+    expect(out.video!.fps).toBeCloseTo(25, 3);
+    const tag = (JSON.parse(probeJson('fifty.mp4')) as { streams: Array<{ codec_tag_string?: string }> }).streams[0].codec_tag_string;
+    expect(tag).toBe('hvc1');
+  });
+
+  it('encodes a test piece of a fixed frame count into a raw stream for the size estimate', () => {
+    ffmpeg(['-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25:d=6', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', 'piece.mkv']);
+    const film = parseProbe(probeJson('piece.mkv'));
+    const { before, after } = sampleArgs({ input: 'piece.mkv', film, audio: [], subtitles: true, compression: DEFAULT_COMPRESSION, encoder: 'x264', canTonemap: true }, 30);
+    const raw = execFileSync('ffmpeg', ['-v', 'error', ...before, '-ss', '2', '-i', 'piece.mkv', ...after, '-'], { cwd: dir, maxBuffer: 1 << 26 });
+    expect(raw.length).toBeGreaterThan(1000);
+    // A raw H.264 stream starts with a start code; one picture per frame asked.
+    expect([...raw.subarray(0, 4)]).toEqual([0, 0, 0, 1]);
+    let pictures = 0;
+    for (let i = 0; i + 4 < raw.length; i++) {
+      if (raw[i] === 0 && raw[i + 1] === 0 && raw[i + 2] === 1 && [1, 5].includes(raw[i + 3] & 0x1f) && raw[i + 4] & 0x80) pictures++;
+    }
+    expect(pictures).toBe(30);
   });
 
   it('deinterlaces a DVD picture and keeps its pixel shape', () => {

@@ -92,9 +92,11 @@ pub fn clean_stale_jobs(app: &AppHandle) {
   }
 }
 
-/// Children by the id the page gave them, so "Отменить" can stop them.
-fn children() -> &'static Mutex<HashMap<u32, Arc<Mutex<Child>>>> {
-  static MAP: OnceLock<Mutex<HashMap<u32, Arc<Mutex<Child>>>>> = OnceLock::new();
+type Running = Arc<Mutex<Child>>;
+
+/// Children by the id the page gave them and a slot (a job may run several at once), so "Отменить" can stop them.
+fn children() -> &'static Mutex<HashMap<(u32, u32), Running>> {
+  static MAP: OnceLock<Mutex<HashMap<(u32, u32), Running>>> = OnceLock::new();
   MAP.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -106,9 +108,20 @@ fn cancelled() -> &'static Mutex<std::collections::HashSet<u32>> {
 #[tauri::command]
 pub fn video_cancel(id: u32) {
   cancelled().lock().unwrap().insert(id);
-  if let Some(child) = children().lock().unwrap().get(&id) {
+  let running: Vec<Running> = children().lock().unwrap().iter().filter(|(k, _)| k.0 == id).map(|(_, c)| c.clone()).collect();
+  for child in running {
     let _ = child.lock().unwrap().kill();
   }
+}
+
+/// Registers a running child under the job's id and slot; "Stop" pressed just before kills it at once.
+fn watch_child(id: u32, slot: u32, child: Child) -> Running {
+  let child = Arc::new(Mutex::new(child));
+  children().lock().unwrap().insert((id, slot), child.clone());
+  if is_cancelled(id) {
+    let _ = child.lock().unwrap().kill();
+  }
+  child
 }
 
 fn is_cancelled(id: u32) -> bool {
@@ -123,8 +136,8 @@ fn parts() -> &'static Mutex<HashMap<u32, String>> {
 
 /// The app is closing: FFmpeg must not keep running on its own, and half-written films go.
 pub fn stop_all() {
-  let running: Vec<(u32, Arc<Mutex<Child>>)> = children().lock().unwrap().iter().map(|(k, v)| (*k, v.clone())).collect();
-  for (id, child) in running {
+  let running: Vec<((u32, u32), Running)> = children().lock().unwrap().iter().map(|(k, v)| (*k, v.clone())).collect();
+  for ((id, _), child) in running {
     cancelled().lock().unwrap().insert(id);
     let mut child = child.lock().unwrap();
     let _ = child.kill();
@@ -150,8 +163,10 @@ pub struct ToolsStatus {
   subtitles: bool,
   /// HDR films can be turned into ordinary colours (zscale + tonemap).
   tonemap: bool,
-  /// Video encoders that really work on this device: "nvenc", "qsv", "amf", "x264".
+  /// H.264 encoders that really work on this device: "nvenc", "qsv", "amf", "x264" (the processor).
   encoders: Vec<String>,
+  /// The same for H.265 ("x264" here means the processor's libx265).
+  hevc: Vec<String>,
   /// The app can download and install FFmpeg here (64-bit Windows).
   can_install: bool,
   install_dir: String,
@@ -214,26 +229,39 @@ fn check(app: &AppHandle) -> ToolsStatus {
   let filters = output_text(&ffmpeg, &["-hide_banner", "-filters"]).unwrap_or_default();
   let has_filter = |name: &str| filters.lines().any(|l| l.split_whitespace().nth(1) == Some(name));
   let listed = output_text(&ffmpeg, &["-hide_banner", "-encoders"]).unwrap_or_default();
-  let candidates: Vec<(&str, &str)> = [("nvenc", "h264_nvenc"), ("qsv", "h264_qsv"), ("amf", "h264_amf"), ("x264", "libx264")]
-    .into_iter()
-    .filter(|(_, enc)| listed.lines().any(|l| l.split_whitespace().nth(1) == Some(*enc)))
-    .collect();
-  let encoders: Vec<String> = std::thread::scope(|scope| {
+  // (family, encoder, is H.265)
+  let candidates: Vec<(&str, &str, bool)> = [
+    ("nvenc", "h264_nvenc", false),
+    ("qsv", "h264_qsv", false),
+    ("amf", "h264_amf", false),
+    ("x264", "libx264", false),
+    ("nvenc", "hevc_nvenc", true),
+    ("qsv", "hevc_qsv", true),
+    ("amf", "hevc_amf", true),
+    ("x264", "libx265", true),
+  ]
+  .into_iter()
+  .filter(|(_, enc, _)| listed.lines().any(|l| l.split_whitespace().nth(1) == Some(*enc)))
+  .collect();
+  let working: Vec<(String, bool)> = std::thread::scope(|scope| {
     let handles: Vec<_> = candidates
       .iter()
-      .map(|(key, enc)| {
+      .map(|(key, enc, hevc)| {
         let ffmpeg = &ffmpeg;
-        scope.spawn(move || encoder_works(ffmpeg, enc).then(|| key.to_string()))
+        scope.spawn(move || encoder_works(ffmpeg, enc).then(|| (key.to_string(), *hevc)))
       })
       .collect();
     handles.into_iter().filter_map(|h| h.join().ok().flatten()).collect()
   });
+  let encoders = working.iter().filter(|(_, hevc)| !hevc).map(|(k, _)| k.clone()).collect();
+  let hevc = working.iter().filter(|(_, hevc)| *hevc).map(|(k, _)| k.clone()).collect();
   status.found = true;
   status.source = Some(source);
   status.version = version.lines().next().and_then(|l| l.split_whitespace().nth(2)).map(str::to_string);
   status.subtitles = has_filter("subtitles");
   status.tonemap = has_filter("zscale") && has_filter("tonemap");
   status.encoders = encoders;
+  status.hevc = hevc;
   status.ffmpeg = Some(ffmpeg.display().to_string());
   status.ffprobe = Some(ffprobe.display().to_string());
   status
@@ -465,50 +493,40 @@ struct JobEvent {
   id: u32,
   /// "progress" or "done".
   kind: &'static str,
-  /// Seconds of the film written so far.
+  /// Seconds of the film done so far in this pass.
   time: f64,
   fps: f64,
   speed: f64,
   size: u64,
+  /// Which pass is running (from 0) and how many there are: an exact file size takes two on the processor.
+  pass: u32,
+  passes: u32,
   ok: bool,
   error: Option<String>,
 }
 
-/// Runs FFmpeg with `args` (input, filters, encoders, "-f mp4") writing into `output`. Helper files (the subtitles)
-/// are written into a fresh folder that is FFmpeg's working folder, so filters refer to them by bare names.
-/// The film is written as "<output>.part" and renamed when complete: a stopped job leaves no half file behind.
-#[tauri::command]
-pub async fn video_run(app: AppHandle, id: u32, args: Vec<String>, files: Vec<JobFile>, output: String) -> Result<(), String> {
-  let (ffmpeg, _) = tools(&app)?;
-  let work = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("jobs").join(id.to_string());
-  let _ = std::fs::remove_dir_all(&work);
-  std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
-  for f in &files {
-    if f.name.contains(['/', '\\']) || f.name.starts_with('.') {
-      return Err("bad file name".into());
-    }
-    std::fs::write(work.join(&f.name), f.text.as_bytes()).map_err(|e| e.to_string())?;
-  }
-  let part = format!("{output}.part");
-  // Remembered on disk: if the app is killed mid-job, the next start removes the unfinished film.
-  std::fs::write(work.join("part.txt"), &part).map_err(|e| e.to_string())?;
-  cancelled().lock().unwrap().remove(&id);
-  let mut child = command(&ffmpeg, true)
-    .current_dir(&work)
+/// Where passes before the last one write (they only collect statistics).
+const NULL_SINK: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
+fn start_pass(ffmpeg: &Path, work: &Path, args: &[String], out: &str) -> Result<Child, String> {
+  let child = command(ffmpeg, true)
+    .current_dir(work)
     .args(["-hide_banner", "-nostdin", "-y", "-nostats", "-loglevel", "error", "-progress", "pipe:1"])
-    .args(&args)
-    .arg(&part)
+    .args(args)
+    .arg(out)
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
     .spawn()
     .map_err(|e| e.to_string())?;
   bind_to_app(&child);
+  Ok(child)
+}
+
+/// Follows one FFmpeg run to its end, reporting progress. Returns whether it succeeded and its last error lines.
+fn follow_pass(app: &AppHandle, id: u32, mut child: Child, ev: &mut JobEvent) -> (bool, String) {
   let stdout = child.stdout.take().unwrap();
   let stderr = child.stderr.take().unwrap();
-  let child = Arc::new(Mutex::new(child));
-  children().lock().unwrap().insert(id, child.clone());
-  parts().lock().unwrap().insert(id, part.clone());
-
+  let child = watch_child(id, 0, child);
   // Errors: the last lines are enough to say what went wrong.
   let errors = std::thread::spawn(move || {
     let mut tail: Vec<String> = Vec::new();
@@ -522,40 +540,234 @@ pub async fn video_run(app: AppHandle, id: u32, args: Vec<String>, files: Vec<Jo
     }
     tail.join("\n")
   });
+  for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+    let Some((key, value)) = line.split_once('=') else { continue };
+    let value = value.trim();
+    match key {
+      "out_time_us" => ev.time = value.parse::<f64>().map(|us| us / 1e6).unwrap_or(ev.time),
+      "fps" => ev.fps = value.parse().unwrap_or(ev.fps),
+      "speed" => ev.speed = value.trim_end_matches('x').parse().unwrap_or(ev.speed),
+      "total_size" => ev.size = value.parse().unwrap_or(ev.size),
+      "progress" => {
+        let _ = app.emit("video-job", ev.clone());
+      }
+      _ => {}
+    }
+  }
+  let status = child.lock().unwrap().wait();
+  children().lock().unwrap().remove(&(id, 0));
+  (status.map(|s| s.success()).unwrap_or(false), errors.join().unwrap_or_default())
+}
+
+/// Runs FFmpeg once for each of `passes` (input, filters, encoders, format); the last one writes into `output`,
+/// earlier ones only gather statistics for it. Helper files (the subtitles) are written into a fresh folder that is
+/// FFmpeg's working folder, so filters refer to them by bare names (the passes' statistics land there too).
+/// The film is written as "<output>.part" and renamed when complete: a stopped job leaves no half file behind.
+#[tauri::command]
+pub async fn video_run(app: AppHandle, id: u32, passes: Vec<Vec<String>>, files: Vec<JobFile>, output: String) -> Result<(), String> {
+  let (ffmpeg, _) = tools(&app)?;
+  if passes.is_empty() {
+    return Err("nothing to run".into());
+  }
+  let work = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("jobs").join(id.to_string());
+  let _ = std::fs::remove_dir_all(&work);
+  std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+  for f in &files {
+    if f.name.contains(['/', '\\']) || f.name.starts_with('.') {
+      return Err("bad file name".into());
+    }
+    std::fs::write(work.join(&f.name), f.text.as_bytes()).map_err(|e| e.to_string())?;
+  }
+  let part = format!("{output}.part");
+  // Remembered on disk: if the app is killed mid-job, the next start removes the unfinished film.
+  std::fs::write(work.join("part.txt"), &part).map_err(|e| e.to_string())?;
+  cancelled().lock().unwrap().remove(&id);
+  let count = passes.len();
+  let out_of = move |i: usize, part: &str| if i + 1 == count { part.to_string() } else { NULL_SINK.to_string() };
+  let first = start_pass(&ffmpeg, &work, &passes[0], &out_of(0, &part))?;
+  parts().lock().unwrap().insert(id, part.clone());
 
   std::thread::spawn(move || {
-    let mut ev = JobEvent { id, kind: "progress", ..Default::default() };
-    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-      let Some((key, value)) = line.split_once('=') else { continue };
-      let value = value.trim();
-      match key {
-        "out_time_us" => ev.time = value.parse::<f64>().map(|us| us / 1e6).unwrap_or(ev.time),
-        "fps" => ev.fps = value.parse().unwrap_or(ev.fps),
-        "speed" => ev.speed = value.trim_end_matches('x').parse().unwrap_or(ev.speed),
-        "total_size" => ev.size = value.parse().unwrap_or(ev.size),
-        "progress" => {
-          let _ = app.emit("video-job", ev.clone());
+    let mut ev = JobEvent { id, kind: "progress", passes: count as u32, ..Default::default() };
+    let mut next = Some(first);
+    let mut failure: Option<String> = None;
+    for (i, args) in passes.iter().enumerate() {
+      (ev.pass, ev.time, ev.fps, ev.speed, ev.size) = (i as u32, 0.0, 0.0, 0.0, 0);
+      if is_cancelled(id) {
+        break;
+      }
+      let child = match next.take().map_or_else(|| start_pass(&ffmpeg, &work, args, &out_of(i, &part)), Ok) {
+        Ok(c) => c,
+        Err(e) => {
+          failure = Some(e);
+          break;
         }
-        _ => {}
+      };
+      let (ok, error_text) = follow_pass(&app, id, child, &mut ev);
+      if !ok {
+        failure = Some(if error_text.is_empty() { "ffmpeg failed".to_string() } else { error_text });
+        break;
       }
     }
-    let status = child.lock().unwrap().wait();
-    children().lock().unwrap().remove(&id);
     parts().lock().unwrap().remove(&id);
     let stopped = is_cancelled(id);
     cancelled().lock().unwrap().remove(&id);
-    let error_text = errors.join().unwrap_or_default();
-    let ok = !stopped && status.map(|s| s.success()).unwrap_or(false);
-    let error = if ok {
-      std::fs::rename(&part, &output).err().map(|e| e.to_string())
+    let error = if stopped {
+      Some("cancelled".to_string())
+    } else if failure.is_some() {
+      failure
     } else {
-      let _ = std::fs::remove_file(&part);
-      Some(if stopped { "cancelled".to_string() } else if error_text.is_empty() { "ffmpeg failed".to_string() } else { error_text })
+      std::fs::rename(&part, &output).err().map(|e| e.to_string())
     };
+    if error.is_some() {
+      let _ = std::fs::remove_file(&part);
+    }
     let _ = std::fs::remove_dir_all(&work);
     let _ = app.emit("video-job", JobEvent { id, kind: "done", ok: error.is_none(), error, ..ev });
   });
   Ok(())
+}
+
+// ---------------------------------------------------------------- predicting the size
+
+#[derive(Serialize, Clone)]
+struct SampleProgress {
+  id: u32,
+  done: u32,
+  total: u32,
+}
+
+/// Sizes of the frames of a raw H.264 or H.265 stream (Annex B), in decoding order. A frame starts at the first
+/// slice of a picture, together with the parameter sets and messages written just before it.
+pub fn frame_sizes(data: &[u8], hevc: bool) -> Vec<u32> {
+  let mut bounds: Vec<usize> = Vec::new();
+  // Where the non-picture units in front of the next picture began.
+  let mut prefix: Option<usize> = None;
+  let mut i = 0;
+  while i + 3 < data.len() {
+    if data[i] != 0 || data[i + 1] != 0 || data[i + 2] != 1 {
+      i += 1;
+      continue;
+    }
+    let code = if i > 0 && data[i - 1] == 0 { i - 1 } else { i };
+    let nal = i + 3;
+    i = nal;
+    let Some(&head) = data.get(nal) else { break };
+    // H.264: one header byte, pictures are types 1 and 5, first_mb_in_slice = 0 is a single 1 bit.
+    // H.265: two header bytes, pictures are types below 32, then first_slice_segment_in_pic_flag.
+    let (picture, first) = if hevc {
+      ((head >> 1) & 0x3f < 32, data.get(nal + 2).is_some_and(|b| b & 0x80 != 0))
+    } else {
+      (matches!(head & 0x1f, 1 | 5), data.get(nal + 1).is_some_and(|b| b & 0x80 != 0))
+    };
+    if picture {
+      if first {
+        bounds.push(prefix.unwrap_or(code));
+      }
+      prefix = None;
+    } else if prefix.is_none() {
+      prefix = Some(code);
+    }
+  }
+  bounds
+    .iter()
+    .enumerate()
+    .map(|(k, &start)| {
+      let from = if k == 0 { 0 } else { start };
+      let to = bounds.get(k + 1).copied().unwrap_or(data.len());
+      (to - from) as u32
+    })
+    .collect()
+}
+
+/// Encodes one piece; returns its frame sizes.
+fn sample_piece(ffmpeg: &Path, id: u32, slot: u32, input: &str, before: &[String], start: f64, after: &[String], hevc: bool) -> Result<Vec<u32>, String> {
+  let mut cmd = command(ffmpeg, true);
+  cmd.args(["-hide_banner", "-nostdin", "-v", "error"]).args(before);
+  if start > 0.0 {
+    cmd.args(["-ss", &format!("{start:.3}")]);
+  }
+  cmd.arg("-i").arg(input).args(after).arg("-");
+  let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+  bind_to_app(&child);
+  let mut stdout = child.stdout.take().unwrap();
+  let mut stderr = child.stderr.take().unwrap();
+  let errors = std::thread::spawn(move || {
+    let mut s = String::new();
+    let _ = stderr.read_to_string(&mut s);
+    s
+  });
+  let child = watch_child(id, slot, child);
+  let mut data: Vec<u8> = Vec::new();
+  let _ = stdout.read_to_end(&mut data);
+  let status = child.lock().unwrap().wait();
+  children().lock().unwrap().remove(&(id, slot));
+  let error_text = errors.join().unwrap_or_default();
+  if is_cancelled(id) {
+    return Err("cancelled".into());
+  }
+  if !status.map(|s| s.success()).unwrap_or(false) {
+    return Err(if error_text.trim().is_empty() { "ffmpeg failed".into() } else { error_text.trim().to_string() });
+  }
+  Ok(frame_sizes(&data, hevc))
+}
+
+/// Encodes short pieces of the film with the chosen settings and returns the size of every frame of each: the new
+/// file's size is predicted from them before the real job. Each piece starts at a keyframe near its `starts` second;
+/// `before` goes in front of its input, `after` behind it (filters, encoder, frame count, a raw H.264/H.265 stream).
+/// `parallel` pieces run at once (graphics cards: two; the processor is busy enough with one).
+#[tauri::command]
+pub async fn video_sample(
+  app: AppHandle,
+  id: u32,
+  input: String,
+  before: Vec<String>,
+  after: Vec<String>,
+  starts: Vec<f64>,
+  hevc: bool,
+  parallel: u32,
+) -> Result<Vec<Vec<u32>>, String> {
+  let (ffmpeg, _) = tools(&app)?;
+  let total = starts.len();
+  let result = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<Vec<u32>>, String> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let done = std::sync::atomic::AtomicUsize::new(0);
+    let results: Mutex<Vec<Option<Result<Vec<u32>, String>>>> = Mutex::new(vec![None; total]);
+    std::thread::scope(|scope| {
+      for slot in 0..parallel.clamp(1, 4) {
+        let (ffmpeg, input, before, after, starts) = (&ffmpeg, &input, &before, &after, &starts);
+        let (next, done, results, app) = (&next, &done, &results, &app);
+        scope.spawn(move || loop {
+          let i = next.fetch_add(1, Ordering::SeqCst);
+          if i >= total || is_cancelled(id) {
+            break;
+          }
+          let piece = sample_piece(ffmpeg, id, slot, input, before, starts[i], after, hevc);
+          let failed = piece.is_err();
+          results.lock().unwrap()[i] = Some(piece);
+          if failed {
+            // One failure is enough to give up: stop the others too.
+            next.store(total, Ordering::SeqCst);
+            break;
+          }
+          let n = done.fetch_add(1, Ordering::SeqCst) + 1;
+          let _ = app.emit("video-sample", SampleProgress { id, done: n as u32, total: total as u32 });
+        });
+      }
+    });
+    if is_cancelled(id) {
+      return Err("cancelled".into());
+    }
+    let results = results.into_inner().unwrap();
+    if let Some(e) = results.iter().find_map(|r| r.as_ref().and_then(|x| x.as_ref().err())) {
+      return Err(e.clone());
+    }
+    results.into_iter().map(|r| r.and_then(Result::ok).ok_or_else(|| "cancelled".to_string())).collect()
+  })
+  .await
+  .map_err(|e| e.to_string())?;
+  cancelled().lock().unwrap().remove(&id);
+  result
 }
 
 // ---------------------------------------------------------------- loudness of speech, for timing by sound
@@ -603,8 +815,7 @@ pub async fn video_audio_levels(
         let _ = stderr.read_to_string(&mut s);
         s
       });
-      let child = Arc::new(Mutex::new(child));
-      children().lock().unwrap().insert(id, child.clone());
+      let child = watch_child(id, 0, child);
 
       const PER_FRAME: usize = 160; // 20 ms at 8 kHz
       let mut energies: Vec<f32> = Vec::with_capacity((length * 50.0) as usize + 2);
@@ -640,7 +851,7 @@ pub async fn video_audio_levels(
         energies.push((acc / n as f64) as f32);
       }
       let status = child.lock().unwrap().wait();
-      children().lock().unwrap().remove(&id);
+      children().lock().unwrap().remove(&(id, 0));
       let error_text = errors.join().unwrap_or_default();
       if is_cancelled(id) {
         cancelled().lock().unwrap().remove(&id);
@@ -706,4 +917,33 @@ pub fn video_reveal(path: String) -> Result<(), String> {
 #[tauri::command]
 pub fn video_file_size(path: String) -> Option<u64> {
   std::fs::metadata(path).ok().map(|m| m.len())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::frame_sizes;
+
+  #[test]
+  fn splits_h264_into_frames() {
+    // SPS, PPS, IDR picture in two slices; then a picture in one slice; a 3-byte start code in between.
+    let mut s: Vec<u8> = Vec::new();
+    s.extend([0, 0, 0, 1, 0x67, 1, 2, 3]); // SPS
+    s.extend([0, 0, 0, 1, 0x68, 4]); // PPS
+    s.extend([0, 0, 0, 1, 0x65, 0x88, 9, 9, 9]); // IDR, first slice
+    s.extend([0, 0, 1, 0x65, 0x40, 9]); // IDR, second slice (first_mb_in_slice ≠ 0)
+    let first = s.len();
+    s.extend([0, 0, 0, 1, 0x41, 0x9a, 7, 7]); // P picture
+    assert_eq!(frame_sizes(&s, false), vec![first as u32, (s.len() - first) as u32]);
+  }
+
+  #[test]
+  fn splits_h265_into_frames() {
+    let mut s: Vec<u8> = Vec::new();
+    s.extend([0, 0, 0, 1, 0x40, 0x01, 5, 5]); // VPS (type 32)
+    s.extend([0, 0, 0, 1, 0x26, 0x01, 0xaf, 1, 2]); // IDR_W_RADL (type 19), first slice segment
+    let first = s.len();
+    s.extend([0, 0, 0, 1, 0x02, 0x01, 0xd0, 3]); // TRAIL_R (type 1), first
+    s.extend([0, 0, 0, 1, 0x02, 0x01, 0x20, 3]); // its second slice segment
+    assert_eq!(frame_sizes(&s, true), vec![first as u32, (s.len() - first) as u32]);
+  }
 }

@@ -3,7 +3,7 @@
  * the loudness of speech. Films are read by path from the disk; nothing is copied or uploaded.
  */
 import { parseProbe, type FilmInfo } from '@core/video/probe';
-import type { JobProgress } from '@core/video/burn';
+import type { JobProgress, VideoEncoder } from '@core/video/burn';
 import { isDesktopApp } from './files';
 
 export interface ToolsStatus {
@@ -14,7 +14,10 @@ export interface ToolsStatus {
   version: string | null;
   subtitles: boolean;
   tonemap: boolean;
-  encoders: Array<'nvenc' | 'qsv' | 'amf' | 'x264'>;
+  /** H.264 encoders that work on this device ("x264" — the processor). */
+  encoders: VideoEncoder[];
+  /** The same for H.265 ("x264" — the processor's libx265). */
+  hevc: VideoEncoder[];
   canInstall: boolean;
   installDir: string;
 }
@@ -69,8 +72,11 @@ interface JobEvent extends JobProgress {
   error: string | null;
 }
 
-/** Starts FFmpeg; `files` (the subtitles) are written beside it. Resolves `done` when the film is written or failed. */
-export async function runJob(args: string[], files: Array<{ name: string; text: string }>, output: string, onProgress: (p: JobProgress) => void): Promise<RunningJob> {
+/**
+ * Starts FFmpeg once per pass (the last one writes `output`); `files` (the subtitles) are written beside it.
+ * Resolves `done` when the film is written or failed.
+ */
+export async function runJob(passes: string[][], files: Array<{ name: string; text: string }>, output: string, onProgress: (p: JobProgress) => void): Promise<RunningJob> {
   const id = newId();
   let finish!: (r: { ok: boolean; error?: string }) => void;
   const done = new Promise<{ ok: boolean; error?: string }>((resolve) => { finish = resolve; });
@@ -84,7 +90,7 @@ export async function runJob(args: string[], files: Array<{ name: string; text: 
     }
   });
   try {
-    await (await core()).invoke('video_run', { id, args, files, output });
+    await (await core()).invoke('video_run', { id, passes, files, output });
   } catch (error) {
     unlisten();
     throw error;
@@ -122,6 +128,31 @@ export async function speechEnergy(
       parts.push(part);
     }
     return parts;
+  } finally {
+    unlisten();
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+/**
+ * Encodes pieces of the film (starting near `starts` seconds) with the given settings and returns the sizes of every
+ * frame of each: the new file's size is predicted from them. Rejects with "cancelled" when `signal` aborts.
+ */
+export async function sampleSizes(
+  path: string, sample: { before: string[]; after: string[]; starts: readonly number[]; parallel: number }, hevc: boolean,
+  onProgress: (done: number, total: number) => void, signal?: AbortSignal,
+): Promise<number[][]> {
+  if (signal?.aborted) throw new Error('cancelled');
+  const id = newId();
+  const onAbort = () => void cancelJob(id);
+  signal?.addEventListener('abort', onAbort);
+  const unlisten = await (await events()).listen<{ id: number; done: number; total: number }>('video-sample', (e) => {
+    if (e.payload.id === id) onProgress(e.payload.done, e.payload.total);
+  });
+  try {
+    if (signal?.aborted) throw new Error('cancelled');
+    const { before, after, starts, parallel } = sample;
+    return await (await core()).invoke<number[][]>('video_sample', { id, input: path, before, after, starts, hevc, parallel });
   } finally {
     unlisten();
     signal?.removeEventListener('abort', onAbort);

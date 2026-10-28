@@ -9,6 +9,12 @@ export function formatBytes(bytes: number, lang: string, t: T): string {
   return t('video.gb', { n: (mb / 1024).toLocaleString(lang, { maximumFractionDigits: mb < 10240 ? 1 : 0 }) });
 }
 
+/** "160 кбит/с", "2,4 Мбит/с". */
+export function formatRate(bitsPerSecond: number, lang: string, t: T): string {
+  if (bitsPerSecond < 1e6) return t('video.kbps', { n: Math.round(bitsPerSecond / 1000).toLocaleString(lang) });
+  return t('video.mbps', { n: (bitsPerSecond / 1e6).toLocaleString(lang, { maximumFractionDigits: bitsPerSecond < 1e7 ? 1 : 0 }) });
+}
+
 /** "2 ч 03 мин", "45 мин", "40 с". */
 export function formatDuration(seconds: number, t: T): string {
   const s = Math.max(0, Math.round(seconds));

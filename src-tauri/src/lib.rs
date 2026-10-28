@@ -19,6 +19,7 @@ pub fn run() {
       video::video_tools_remove,
       video::video_probe,
       video::video_run,
+      video::video_sample,
       video::video_cancel,
       video::video_audio_levels,
       video::video_free_space,
