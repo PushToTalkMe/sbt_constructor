@@ -88,6 +88,15 @@ describe('which model fits', () => {
     expect(better(8, 32)).toBe('qwen3.5:35b');
   });
 
+  it('counts the compact context of Qwen 4: the whole film fits into 16 GB + 32 GB of RAM', () => {
+    const qwen4 = MODELS.find((m) => m.id === 'qwen4:35b-a3b')!;
+    const film = 32_768 - 8192;
+    expect(memoryNeed(qwen4, film) - memoryNeed(qwen4)).toBeCloseTo(0.74, 2);
+    expect(placementFor(qwen4, 16, 32, film)).toBe('split');
+    // The margin is small: a context twice as long no longer fits.
+    expect(placementFor(qwen4, 16, 32, 65_536 - 8192)).toBeNull();
+  });
+
   it('lists models from the most exact one', () => {
     expect(MODELS[0].id).toBe('qwen3.5:122b');
     expect(MODELS[MODELS.length - 1].id).toBe('qwen3.5:4b');

@@ -19,6 +19,8 @@ export interface ModelSpec {
   sizeGb: number;
   /** The part of `sizeGb` that never goes to the card (Qwen 4: the n-gram table, looked up in ordinary memory), GB. */
   ramGb?: number;
+  /** Memory per 1000 tokens of context, GB, when known from the model's architecture; otherwise estimated by its size. */
+  ctxGb?: number;
   moe: boolean;
   family: 'qwen' | 'gemma';
   /** A description of its own (`advisor.family.<about>`) when the family's one does not suit. */
@@ -30,7 +32,8 @@ export const MODELS: readonly ModelSpec[] = [
   { id: 'qwen3.5:122b', sizeGb: 81, moe: true, family: 'qwen' },
   { id: 'qwen3.5:27b', sizeGb: 17, moe: false, family: 'qwen' },
   { id: 'gemma4:31b', sizeGb: 20, moe: false, family: 'gemma' },
-  { id: 'qwen4:35b-a3b', sizeGb: 37, ramGb: 14.1, moe: true, family: 'qwen', about: 'qwen4' },
+  // ctxGb: only 10 of its 40 layers (and the draft one) keep the context: keys, values and the sparse-attention index.
+  { id: 'qwen4:35b-a3b', sizeGb: 37, ramGb: 14.1, ctxGb: 0.03, moe: true, family: 'qwen', about: 'qwen4' },
   { id: 'qwen3.5:35b', sizeGb: 22, moe: true, family: 'qwen' },
   { id: 'gemma4:26b', sizeGb: 19, moe: true, family: 'gemma' },
   { id: 'gemma4:12b', sizeGb: 8, moe: false, family: 'gemma' },
@@ -62,12 +65,12 @@ export interface Advice {
 
 /**
  * Card memory a model takes while translating: the file (without the part that stays in ordinary memory), the 8K-token
- * context and the server's own needs — plus `extraTokens` of context beyond 8K (the whole film). Qwen and Gemma 4 keep
- * long context compactly; the per-token cost grows with the model.
+ * context and the server's own needs — plus `extraTokens` of context beyond 8K (the whole film). Qwen 3.5 and
+ * Gemma 4 keep long context compactly, the per-token cost grows with the model; Qwen 4 has its own, lower one (`ctxGb`).
  */
 export const memoryNeed = (m: ModelSpec, extraTokens = 0) => {
   const size = m.sizeGb - (m.ramGb ?? 0);
-  return size + 0.5 + 0.06 * size + (Math.max(0, extraTokens) / 1000) * (0.02 + 0.002 * size);
+  return size + 0.5 + 0.06 * size + (Math.max(0, extraTokens) / 1000) * (m.ctxGb ?? 0.02 + 0.002 * size);
 };
 
 /** Ordinary memory left for a model after the system and the open programs. */
