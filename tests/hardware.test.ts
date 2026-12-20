@@ -73,6 +73,21 @@ describe('which model fits', () => {
     expect(advise(12, 32, 24_576).best).toMatchObject({ model: 'gemma4:12b', placement: 'gpu' });
   });
 
+  it('keeps the n-gram table of Qwen 4 in ordinary memory, not on the card', () => {
+    const qwen4 = MODELS.find((m) => m.id === 'qwen4:35b-a3b')!;
+    // 37 GB to download, but the card needs about as much as for the previous 35B.
+    expect(memoryNeed(qwen4)).toBeGreaterThan(24);
+    expect(memoryNeed(qwen4)).toBeLessThan(25.5);
+    // Even with room on the card the table takes RAM: never "all in graphics memory", and nowhere without the RAM.
+    expect(placementFor(qwen4, 32, 64)).toBe('split');
+    expect(placementFor(qwen4, 32, 16)).toBeNull();
+    // Offered where the table and the spilled part fit; with 32 GB of RAM next to an 8 GB card they do not.
+    const better = (vram: number, ram: number) => advise(vram, ram).more.find((c) => c.role === 'better')?.model;
+    expect(better(16, 32)).toBe('qwen4:35b-a3b');
+    expect(better(8, 64)).toBe('qwen4:35b-a3b');
+    expect(better(8, 32)).toBe('qwen3.5:35b');
+  });
+
   it('lists models from the most exact one', () => {
     expect(MODELS[0].id).toBe('qwen3.5:122b');
     expect(MODELS[MODELS.length - 1].id).toBe('qwen3.5:4b');

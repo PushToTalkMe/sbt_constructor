@@ -3,28 +3,37 @@
  * to be fast; what does not fit is kept in ordinary memory (Ollama does it by itself) and runs much slower — except
  * "mixture of experts" models (MoE), which use only a small part of themselves per word and stay usable that way.
  *
- * The list is as of October 2026 (Ollama library): Qwen 3.5 (201 languages) and Gemma 4 (140+ languages). Both think
- * before answering by default; SubConstructor turns that off for translation (features/translate/providers.ts).
+ * The list is as of December 2026 (Ollama library): Qwen 3.5 (201 languages), Qwen 4 and Gemma 4 (140+ languages).
+ * All think before answering by default; SubConstructor turns that off for translation (features/translate/providers.ts).
+ * How to add a model: README, "Как добавить модель вручную".
  */
 
-export type ModelId = 'qwen3.5:122b' | 'qwen3.5:27b' | 'gemma4:31b' | 'qwen3.5:35b' | 'gemma4:26b' | 'gemma4:12b' | 'qwen3.5:9b' | 'qwen3.5:4b';
+export type ModelId =
+  | 'qwen3.5:122b' | 'qwen3.5:27b' | 'gemma4:31b' | 'qwen4:35b-a3b' | 'qwen3.5:35b'
+  | 'gemma4:26b' | 'gemma4:12b' | 'qwen3.5:9b' | 'qwen3.5:4b';
 
 export interface ModelSpec {
+  /** The exact tag in the Ollama library. */
   id: ModelId;
   /** Download size in Ollama (default 4-bit version), GB. */
   sizeGb: number;
+  /** The part of `sizeGb` that never goes to the card (Qwen 4: the n-gram table, looked up in ordinary memory), GB. */
+  ramGb?: number;
   moe: boolean;
   family: 'qwen' | 'gemma';
+  /** A description of its own (`advisor.family.<about>`) when the family's one does not suit. */
+  about?: 'qwen4';
 }
 
-/** Best translation first. */
+/** Best translation first. Qwen 4 has no published translation scores yet, so it stands just above its predecessor. */
 export const MODELS: readonly ModelSpec[] = [
   { id: 'qwen3.5:122b', sizeGb: 81, moe: true, family: 'qwen' },
   { id: 'qwen3.5:27b', sizeGb: 17, moe: false, family: 'qwen' },
   { id: 'gemma4:31b', sizeGb: 20, moe: false, family: 'gemma' },
+  { id: 'qwen4:35b-a3b', sizeGb: 37, ramGb: 14.1, moe: true, family: 'qwen', about: 'qwen4' },
   { id: 'qwen3.5:35b', sizeGb: 22, moe: true, family: 'qwen' },
-  { id: 'gemma4:26b', sizeGb: 17, moe: true, family: 'gemma' },
-  { id: 'gemma4:12b', sizeGb: 7.7, moe: false, family: 'gemma' },
+  { id: 'gemma4:26b', sizeGb: 19, moe: true, family: 'gemma' },
+  { id: 'gemma4:12b', sizeGb: 8, moe: false, family: 'gemma' },
   { id: 'qwen3.5:9b', sizeGb: 6.6, moe: false, family: 'qwen' },
   { id: 'qwen3.5:4b', sizeGb: 3.4, moe: false, family: 'qwen' },
 ];
@@ -52,12 +61,14 @@ export interface Advice {
 }
 
 /**
- * Memory a model takes while translating: the file, the 8K-token context and the server's own needs —
- * plus `extraTokens` of context beyond 8K (the whole film). Qwen 3.5 and Gemma 4 keep long context compactly;
- * the per-token cost grows with the model.
+ * Card memory a model takes while translating: the file (without the part that stays in ordinary memory), the 8K-token
+ * context and the server's own needs — plus `extraTokens` of context beyond 8K (the whole film). Qwen and Gemma 4 keep
+ * long context compactly; the per-token cost grows with the model.
  */
-export const memoryNeed = (m: ModelSpec, extraTokens = 0) =>
-  m.sizeGb + 0.5 + 0.06 * m.sizeGb + (Math.max(0, extraTokens) / 1000) * (0.02 + 0.002 * m.sizeGb);
+export const memoryNeed = (m: ModelSpec, extraTokens = 0) => {
+  const size = m.sizeGb - (m.ramGb ?? 0);
+  return size + 0.5 + 0.06 * size + (Math.max(0, extraTokens) / 1000) * (0.02 + 0.002 * size);
+};
 
 /** Ordinary memory left for a model after the system and the open programs. */
 const spareRam = (ramGb: number) => Math.max(0, ramGb - 8);
@@ -65,8 +76,9 @@ const spareRam = (ramGb: number) => Math.max(0, ramGb - 8);
 /** Where a model would run: all in the card's memory, partly in RAM, or nowhere (null). */
 export function placementFor(m: ModelSpec, vramGb: number, ramGb: number, extraTokens = 0): Placement | null {
   const need = memoryNeed(m, extraTokens);
-  if (need <= vramGb) return 'gpu';
-  return vramGb >= 3 && need - vramGb <= spareRam(ramGb) ? 'split' : null;
+  const always = m.ramGb ?? 0;
+  if (need <= vramGb && !always) return 'gpu';
+  return vramGb >= 3 && Math.max(0, need - vramGb) + always <= spareRam(ramGb) ? 'split' : null;
 }
 
 /** Graphics memory a unified-memory machine (Apple M, Ryzen AI Max) gives to a model. */

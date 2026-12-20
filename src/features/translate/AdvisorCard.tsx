@@ -123,7 +123,7 @@ export function AdvisorCard() {
         </div>
         <small className="muted">
           {spec
-            ? [t(`advisor.family.${spec.family}`), c.placement && t(`advisor.place.${c.placement}`), spec.moe && t('advisor.moe')].filter(Boolean).join(' ')
+            ? [t(`advisor.family.${spec.about ?? spec.family}`), c.placement && t(`advisor.place.${c.placement}`), spec.moe && t('advisor.moe')].filter(Boolean).join(' ')
             : t(vram > 0 ? 'advisor.builtinSmall' : 'advisor.builtinWhy')}
         </small>
         <div className={s.row}>
